@@ -1,0 +1,274 @@
+:root {
+  --fondo: #f4f1ec;
+  --panel: #ffffff;
+  --texto: #2b2622;
+  --suave: #6f665e;
+  --borde: #ddd5cb;
+  --acento: #7a5a2f;
+  --blancas: #fbf8f2;
+  --negras: #3a332d;
+  --fin: #2f6b3a;
+  --error: #b3261e;
+  color-scheme: light dark;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --fondo: #1d1b19;
+    --panel: #282522;
+    --texto: #ece6de;
+    --suave: #a99f94;
+    --borde: #3d3833;
+    --acento: #d2a868;
+    --blancas: #ece6de;
+    --negras: #11100f;
+    --fin: #7cc48a;
+    --error: #f2867e;
+  }
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  background: var(--fondo);
+  color: var(--texto);
+  font: 15px/1.45 system-ui, 'Segoe UI', Roboto, sans-serif;
+}
+
+.app {
+  display: grid;
+  grid-template-columns: min(78vh, 640px) minmax(260px, 380px);
+  gap: 24px;
+  justify-content: center;
+  padding: 24px 16px;
+}
+
+.tablero-col {
+  position: relative;
+}
+
+#tablero {
+  width: 100%;
+  aspect-ratio: 1;
+}
+
+.panel {
+  background: var(--panel);
+  border: 1px solid var(--borde);
+  border-radius: 10px;
+  padding: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  max-height: min(78vh, 640px);
+  min-height: 0;
+}
+
+h1 {
+  margin: 0;
+  font-size: 1.25rem;
+}
+
+h1 span {
+  display: block;
+  font-size: 0.85rem;
+  font-weight: 500;
+  color: var(--suave);
+}
+
+.estado {
+  padding: 10px 12px;
+  border-radius: 8px;
+  border: 1px solid var(--borde);
+  font-weight: 600;
+}
+
+.estado.turno-white {
+  background: var(--blancas);
+  color: #2b2622;
+}
+
+.estado.turno-black {
+  background: var(--negras);
+  color: #f4f1ec;
+}
+
+.estado.fin {
+  color: var(--fin);
+}
+
+.fichas {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  min-height: 12px;
+}
+
+.fichas span {
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  border: 2px solid var(--acento);
+}
+
+.fichas span.hecha {
+  background: var(--acento);
+}
+
+.fichas span.actual {
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--acento) 35%, transparent);
+}
+
+.jugadas {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+  flex: 1 1 auto;
+  min-height: 80px;
+  border-top: 1px solid var(--borde);
+  border-bottom: 1px solid var(--borde);
+}
+
+.jugadas li {
+  padding: 4px 6px;
+  font-family: ui-monospace, Consolas, monospace;
+  font-size: 0.9rem;
+}
+
+.jugadas li.serie-black {
+  background: color-mix(in srgb, var(--texto) 6%, transparent);
+}
+
+.jugadas .num {
+  display: inline-block;
+  min-width: 2.5em;
+  color: var(--suave);
+}
+
+.jugadas .nota {
+  margin-left: 6px;
+  color: var(--suave);
+  font-family: system-ui, sans-serif;
+  font-size: 0.8rem;
+}
+
+.botones {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+button {
+  font: inherit;
+  padding: 6px 12px;
+  border-radius: 6px;
+  border: 1px solid var(--borde);
+  background: var(--fondo);
+  color: var(--texto);
+  cursor: pointer;
+}
+
+button:hover:not(:disabled) {
+  border-color: var(--acento);
+}
+
+button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.opcion {
+  font-size: 0.9rem;
+  color: var(--suave);
+}
+
+details summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+
+.fen input {
+  width: 100%;
+  margin: 8px 0;
+  padding: 6px 8px;
+  font-family: ui-monospace, Consolas, monospace;
+  font-size: 0.8rem;
+  border-radius: 6px;
+  border: 1px solid var(--borde);
+  background: var(--fondo);
+  color: var(--texto);
+}
+
+.ayuda,
+.reglas ul {
+  font-size: 0.85rem;
+  color: var(--suave);
+}
+
+.reglas ul {
+  padding-left: 18px;
+}
+
+.error {
+  color: var(--error);
+  font-size: 0.85rem;
+}
+
+/* Selector de promoción sobre la columna de la coronación */
+.promocion {
+  position: absolute;
+  top: 0;
+  left: calc(var(--columna, 0) * 12.5%);
+  width: 12.5%;
+  z-index: 10;
+  display: flex;
+  flex-direction: column;
+  box-shadow: 0 4px 16px rgb(0 0 0 / 0.4);
+}
+
+.promocion.abajo {
+  top: auto;
+  bottom: 0;
+  flex-direction: column-reverse;
+}
+
+.promocion[hidden] {
+  display: none;
+}
+
+.promocion button {
+  aspect-ratio: 1;
+  padding: 0;
+  border-radius: 0;
+  border: none;
+  background: #f0eee9;
+}
+
+.promocion button:hover {
+  background: #d8c7a6;
+}
+
+.promocion piece {
+  position: static;
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+@media (max-width: 760px) {
+  .app {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .panel {
+    max-height: none;
+  }
+
+  .jugadas {
+    max-height: 220px;
+  }
+}

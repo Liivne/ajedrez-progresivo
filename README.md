@@ -1,0 +1,102 @@
+# Ajedrez progresivo escocés
+
+Proyecto independiente para jugar y estudiar el
+[ajedrez progresivo](https://es.wikipedia.org/wiki/Ajedrez_progresivo) en su variante escocesa.
+Incluye el motor de reglas, sus pruebas y un tablero web local. No depende de ninguna plataforma
+de ajedrez: solo de dos librerías genéricas de npm, [chessops](https://github.com/lichess-org/chessops)
+(movimientos legales del ajedrez normal) y [chessground](https://github.com/lichess-org/chessground)
+(renderizado del tablero).
+
+## Probarlo
+
+Requiere Node 22 o superior.
+
+```bash
+npm install
+npm run dev
+```
+
+Abre <http://localhost:5173>. Se juega en el mismo equipo, moviendo por turnos los dos colores.
+
+- **Deshacer** retrocede una jugada (no la serie completa).
+- **Girar el tablero al cambiar de serie** deja siempre abajo al que mueve.
+- **Posición (FEN progresivo)** permite copiar la posición o cargar una para probar casos puntuales.
+
+## Reglas implementadas
+
+- La serie N tiene N jugadas: blancas 1, negras 2, blancas 3, …
+- Dar jaque termina la serie en el acto. El rival igual juega su serie completa.
+- El jaque se esquiva en la primera jugada de la serie; si no se puede, es mate.
+- Al paso: solo en la primera jugada de la serie, contra un peón que avanzó dos casillas en la
+  serie anterior y no se movió más. Puede haber varios peones capturables a la vez.
+- Sin jugadas legales y sin jaque, en cualquier momento de la serie: tablas por ahogado.
+- Diez series seguidas sin capturas ni movimientos de peón: tablas (automáticas; no se evalúa
+  la excepción de "salvo que se pueda forzar mate").
+- Solo los dos reyes: tablas.
+
+## FEN progresivo
+
+```
+<tablero> <turno> <enroques> <al paso> <sin progreso> <serie> +<hechas>
+rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq e3 1 2 +0
+```
+
+- **al paso**: casillas saltadas por los peones que avanzaron dos en la serie más reciente,
+  concatenadas (`f6c6`), o `-`.
+- **sin progreso**: series seguidas sin captura ni peón, contando la serie en curso si todavía
+  no tiene ninguna.
+- **serie**: número de la serie en curso, que es también su largo.
+- **+hechas**: jugadas ya hechas en la serie.
+
+## Comandos
+
+| Comando | Qué hace |
+|---|---|
+| `npm run dev` | Servidor de desarrollo |
+| `npm test` | Pruebas de reglas (Vitest) |
+| `npm run typecheck` | Revisión de tipos |
+| `npm run build` | Compila a `dist/` |
+
+## Archivos
+
+- `src/progresivo.ts`: **el motor**. Todo el estado y las reglas de la variante, sin DOM ni
+  interfaz. Es la pieza reutilizable desde cualquier cliente (web, servidor, CLI).
+- `src/progresivo.test.ts`: **la especificación ejecutable**. Cubre series, corte por jaque,
+  mate, al paso, ahogado, tablas por diez series y el FEN extendido.
+- `src/main.ts`: **la interfaz**. Conecta el motor con chessground: dibuja la posición, pide la
+  promoción, gestiona deshacer/girar y carga y copia FEN.
+- `src/estilo.css`: estilos del panel, la lista de series y el selector de promoción.
+- `index.html`: esqueleto de la página (tablero + panel).
+- `package.json`, `tsconfig.json`, `.gitignore`: configuración del proyecto.
+
+## El motor en dos minutos
+
+`src/progresivo.ts` es puro: recibe un `Estado` y devuelve un `Estado` nuevo, sin mutar el
+anterior. Eso hace trivial deshacer (guardar estados) y reutilizarlo desde otros entornos.
+
+```ts
+import { jugar, nuevaPartida, destinosParaTablero, aFen } from './src/progresivo';
+
+let e = nuevaPartida();          // blancas, serie 1
+e = jugar(e, { from: 12, to: 28 });  // e2-e4 (chessops usa casillas 0..63)
+console.log(aFen(e));
+console.log(destinosParaTablero(e));
+```
+
+Puntos de entrada principales:
+
+| Export | Para qué |
+|---|---|
+| `nuevaPartida()` | Estado inicial |
+| `jugar(estado, move)` | Aplica una jugada y valida la serie |
+| `destinos(estado)` / `destinosParaTablero(estado)` | Jugadas legales, incluidas las al paso de la variante |
+| `esLegal`, `esPromocion`, `hayJugadas` | Consultas puntuales |
+| `aFen` / `desdeFen` | Serialización con el estado de la serie |
+| `notacion` | PGN de la partida (`1.e4 2.e5 Nf6 3.Bc4 Qh5 Qxf7#`) |
+
+### El detalle importante
+
+chessops cambia el turno después de cada jugada. El progresivo no: dentro de una serie el mismo
+color mueve varias veces. Por eso `jugar` guarda explícitamente `serie`, `hechas`, `dobles` y
+`sinProgreso`, y devuelve el turno al jugador mientras le queden jugadas. Nada se deduce de la
+paridad de la jugada.

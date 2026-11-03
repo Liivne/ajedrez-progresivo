@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="es">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Ajedrez progresivo escocés</title>
+  </head>
+  <body>
+    <main class="app">
+      <section class="tablero-col">
+        <div id="tablero" class="cg-wrap-host"></div>
+        <div id="promocion" class="cg-wrap promocion" hidden></div>
+      </section>
+      <aside class="panel">
+        <h1>Ajedrez progresivo <span>variante escocesa</span></h1>
+        <div id="estado" class="estado"></div>
+        <div id="fichas" class="fichas" aria-label="Jugadas de la serie"></div>
+        <ol id="jugadas" class="jugadas"></ol>
+        <div class="botones">
+          <button id="nueva">Nueva partida</button>
+          <button id="deshacer">Deshacer</button>
+          <button id="girar">Girar tablero</button>
+        </div>
+        <label class="opcion"><input type="checkbox" id="auto-girar" /> Girar el tablero al cambiar de serie</label>
+        <details class="fen">
+          <summary>Posición (FEN progresivo)</summary>
+          <input id="fen" spellcheck="false" />
+          <div class="botones">
+            <button id="cargar-fen">Cargar</button>
+            <button id="copiar-fen">Copiar</button>
+          </div>
+          <p class="ayuda">
+            Formato: <code>tablero turno enroques al-paso sin-progreso serie +hechas</code>. La serie es también
+            su largo; <code>+hechas</code> son las jugadas ya hechas en ella.
+          </p>
+          <p id="error-fen" class="error" hidden></p>
+        </details>
+        <details class="reglas">
+          <summary>Reglas</summary>
+          <ul>
+            <li>Blancas juegan 1 jugada, negras 2, blancas 3, y así sucesivamente.</li>
+            <li>Dar jaque termina la serie de inmediato. El rival igual juega su serie completa.</li>
+            <li>El jaque se esquiva en la primera jugada de la serie; si no se puede, es mate.</li>
+            <li>Al paso: solo en la primera jugada de la serie, contra un peón que avanzó dos casillas en la serie anterior y no se movió más.</li>
+            <li>Si te quedas sin jugadas legales sin estar en jaque, en cualquier momento de la serie, son tablas.</li>
+            <li>Diez series seguidas sin capturas ni movimientos de peón: tablas.</li>
+          </ul>
+        </details>
+      </aside>
+    </main>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>
