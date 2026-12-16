@@ -62,7 +62,7 @@ function aplicar(move: NormalMove) {
   // Si ahora le toca a las negras (la IA), que juegue automáticamente
   if (!sig.resultado && sig.pos.turn === 'black') {
     setTimeout(() => {
-      const { jugada } = elegirMejorJugada(actual(), 1, false);
+      const { jugada } = elegirMejorJugada(actual(), 1, true);
       if (jugada) aplicar(jugada);
     }, 1000);
   }
