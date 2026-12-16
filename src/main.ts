@@ -5,6 +5,7 @@ import '@lichess-org/chessground/assets/chessground.base.css';
 import '@lichess-org/chessground/assets/chessground.brown.css';
 import '@lichess-org/chessground/assets/chessground.cburnett.css';
 import './estilo.css';
+import { elegirMejorJugada } from './ia';
 
 import { makeBoardFen } from 'chessops/fen';
 import type { Color, NormalMove, Role } from 'chessops/types';
@@ -57,6 +58,14 @@ function aplicar(move: NormalMove) {
   pila.push(sig);
   if (sig.hechas === 0 && !sig.resultado && $<HTMLInputElement>('auto-girar').checked) orientacion = sig.pos.turn;
   dibujar();
+
+  // Si ahora le toca a las negras (la IA), que juegue automáticamente
+  if (!sig.resultado && sig.pos.turn === 'black') {
+    setTimeout(() => {
+      const { jugada } = elegirMejorJugada(actual(), 1, false);
+      if (jugada) aplicar(jugada);
+    }, 1000);
+  }
 }
 
 function dibujar() {
