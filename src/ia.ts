@@ -1,4 +1,4 @@
-import type { Color, NormalMove, Role } from 'chessops/types';
+import type { Color, NormalMove, Role, Square } from 'chessops/types';
 import { aFen, destinos, type Estado, esPromocion, jugar } from './progresivo';
 
 const VALOR_PIEZA: Record<Role, number> = {
@@ -9,6 +9,121 @@ const VALOR_PIEZA: Record<Role, number> = {
   queen: 900,
   king: 20000,
 };
+
+/** Bono por avance de peón según su fila relativa (0 = fila inicial, 6 = penúltima). */
+const BONO_AVANCE_PEON = [0, 4, 12, 26, 48, 82, 140];
+/** Pequeño bono por mantener la pareja de alfiles. */
+const BONO_PAREJA_ALFILES = 20;
+/** Penalización por pieza menor aún en la fila inicial. */
+const PENALIZACION_DESARROLLO = 8;
+/** Bono por peón central adelantado (archivo d/e). */
+const BONO_PEON_CENTRAL = 8;
+/** Bono por escudo de peones junto al rey. */
+const BONO_ESCUDO_REY = 10;
+/** Penalización por rey adelantado fuera de su fila inicial. */
+const PENALIZACION_REY_EXPUESTO = 12;
+/**
+ * Bono por dejar al rival en jaque al inicio de su serie. Antes valía 150,
+ * pero en progresivo dar jaque corta la propia serie: conviene que sea menor
+ * que una captura de peón para no premiar jaques prematuros.
+ */
+const BONO_JAQUE = 40;
+
+function filaRelativa(color: Color, sq: Square): number {
+  const fila = sq >> 3;
+  return color === 'white' ? fila : 7 - fila;
+}
+
+function bonoAvancePeon(color: Color, sq: Square): number {
+  return BONO_AVANCE_PEON[filaRelativa(color, sq)] ?? 0;
+}
+
+/** Evalúa el escudo de peones y la exposición del rey de `color`. */
+function seguridadRey(e: Estado, color: Color): number {
+  const rey = e.pos.board.kingOf(color);
+  if (rey === undefined) return 0;
+
+  const fila = rey >> 3;
+  const archivo = rey & 7;
+  let puntaje = -PENALIZACION_REY_EXPUESTO * filaRelativa(color, rey);
+
+  for (const avance of [1, 2]) {
+    const filaEscudo = fila + (color === 'white' ? avance : -avance);
+    if (filaEscudo < 0 || filaEscudo > 7) continue;
+    for (let df = -1; df <= 1; df++) {
+      const archivoEscudo = archivo + df;
+      if (archivoEscudo < 0 || archivoEscudo > 7) continue;
+      const pieza = e.pos.board.get(filaEscudo * 8 + archivoEscudo);
+      if (pieza?.color === color && pieza.role === 'pawn') {
+        puntaje += avance === 1 ? BONO_ESCUDO_REY : BONO_ESCUDO_REY / 2;
+      }
+    }
+  }
+
+  return puntaje;
+}
+
+/**
+ * 1. Función Heurística: evalúa qué tan bueno es el tablero para `colorIA`.
+ *
+ * Además del material incluye términos adaptados al progresivo escocés:
+ * peligro de promoción (peones avanzados), seguridad del rey, desarrollo,
+ * control del centro con peones, pareja de alfiles y un bono moderado por jaque.
+ */
+export function evaluar(e: Estado, colorIA: Color = e.pos.turn): number {
+  if (e.resultado) {
+    if (!e.resultado.ganador) return 0; // Tablas
+    return e.resultado.ganador === colorIA ? 100_000 : -100_000;
+  }
+
+  let blancas = 0;
+  let negras = 0;
+  const alfiles = { white: 0, black: 0 };
+
+  for (const sq of e.pos.board.occupied) {
+    const pieza = e.pos.board.get(sq)!;
+    if (pieza.role === 'king') continue;
+
+    const signo = pieza.color === 'white' ? 1 : -1;
+    let valor = VALOR_PIEZA[pieza.role];
+
+    if (pieza.role === 'pawn') {
+      valor += bonoAvancePeon(pieza.color, sq);
+      const archivo = sq & 7;
+      if ((archivo === 3 || archivo === 4) && filaRelativa(pieza.color, sq) >= 2) {
+        valor += BONO_PEON_CENTRAL;
+      }
+    } else if (pieza.role === 'bishop') {
+      alfiles[pieza.color]++;
+      if (filaRelativa(pieza.color, sq) === 0) valor -= PENALIZACION_DESARROLLO;
+    } else if (pieza.role === 'knight') {
+      if (filaRelativa(pieza.color, sq) === 0) valor -= PENALIZACION_DESARROLLO;
+    }
+
+    if (signo > 0) blancas += valor;
+    else negras += valor;
+  }
+
+  for (const color of ['white', 'black'] as const) {
+    const seguridad = seguridadRey(e, color);
+    if (color === 'white') blancas += seguridad;
+    else negras += seguridad;
+
+    if (alfiles[color] >= 2) {
+      if (color === 'white') blancas += BONO_PAREJA_ALFILES;
+      else negras += BONO_PAREJA_ALFILES;
+    }
+  }
+
+  let puntaje = colorIA === 'white' ? blancas - negras : negras - blancas;
+
+  // Bonificación si el rival quedó en jaque al iniciar su serie.
+  if (e.hechas === 0 && e.pos.isCheck()) {
+    puntaje += e.pos.turn === colorIA ? -BONO_JAQUE : BONO_JAQUE;
+  }
+
+  return puntaje;
+}
 
 export interface EstadisticasIA {
   nodosVisitados: number;
@@ -51,28 +166,6 @@ interface Contexto {
 }
 
 class BusquedaAbortada extends Error {}
-
-/** 1. Función Heurística: evalúa qué tan bueno es el tablero para `colorIA` */
-function evaluar(e: Estado, colorIA: Color): number {
-  if (e.resultado) {
-    if (!e.resultado.ganador) return 0; // Tablas
-    return e.resultado.ganador === colorIA ? 100_000 : -100_000;
-  }
-
-  let puntaje = 0;
-  for (const sq of e.pos.board.occupied) {
-    const pieza = e.pos.board.get(sq)!;
-    const valor = VALOR_PIEZA[pieza.role];
-    puntaje += pieza.color === colorIA ? valor : -valor;
-  }
-
-  // Bonificación extra si el rival quedó en jaque al iniciar su serie
-  if (e.hechas === 0 && e.pos.isCheck()) {
-    puntaje += e.pos.turn === colorIA ? -150 : 150;
-  }
-
-  return puntaje;
-}
 
 /** Valor aproximado de una captura para ordenar jugadas (MVV-LVA). */
 function valorCaptura(e: Estado, move: NormalMove): number {

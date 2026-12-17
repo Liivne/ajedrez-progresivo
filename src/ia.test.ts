@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { parseSan } from 'chessops/san';
 import type { NormalMove } from 'chessops/types';
 import { makeSquare } from 'chessops/util';
-import { elegirMejorJugada } from './ia';
+import { elegirMejorJugada, evaluar } from './ia';
 import { aFen, desdeFen, jugar, nuevaPartida } from './progresivo';
 
 /**
@@ -84,5 +84,42 @@ describe('IA: poda, profundidad y tiempo', () => {
       expect(aFen(rapido)).toBe(aFen(normal));
       expect(rapido.resultado).toEqual(normal.resultado);
     }
+  });
+});
+
+describe('evaluación posicional', () => {
+  it('valora el material y es simétrica respecto del color', () => {
+    const e = desdeFen('4k3/8/8/8/8/8/8/4K2Q w - - 1 1 +0');
+    expect(evaluar(e, 'white')).toBeGreaterThan(800);
+    expect(evaluar(e, 'black')).toBeLessThan(-800);
+    expect(evaluar(e, 'white')).toBe(-evaluar(e, 'black'));
+  });
+
+  it('valora más un peón cerca de coronar que uno en su fila inicial', () => {
+    const inicial = desdeFen('4k3/8/8/8/8/8/P7/4K3 w - - 1 1 +0');
+    const avanzado = desdeFen('4k3/P7/8/8/8/8/8/4K3 w - - 1 1 +0');
+    expect(evaluar(avanzado, 'white') - evaluar(inicial, 'white')).toBeGreaterThan(100);
+  });
+
+  it('premia la seguridad del rey con escudo de peones', () => {
+    const escudado = desdeFen('4k3/8/8/8/8/8/5PPP/6K1 w - - 1 1 +0');
+    const expuesto = desdeFen('4k3/8/8/8/4K3/8/5PPP/8 w - - 1 1 +0');
+    expect(evaluar(escudado, 'white')).toBeGreaterThan(evaluar(expuesto, 'white'));
+  });
+
+  it('premia desarrollar piezas menores fuera de la fila inicial', () => {
+    const desarrolladas = desdeFen('4k3/8/8/8/8/2N2N2/8/4K3 w - - 1 1 +0');
+    const sinDesarrollar = desdeFen('4k3/8/8/8/8/8/8/4K1NN w - - 1 1 +0');
+    expect(evaluar(desarrolladas, 'white')).toBeGreaterThan(evaluar(sinDesarrollar, 'white'));
+  });
+
+  it('da un bono moderado por jaque, menor que un peón', () => {
+    const enJaque = desdeFen('4k3/8/8/8/8/8/4R3/4K3 b - - 1 1 +0');
+    const sinJaque = desdeFen('4k3/8/8/8/8/8/R7/4K3 b - - 1 1 +0');
+    const diferencia = evaluar(enJaque, 'white') - evaluar(sinJaque, 'white');
+
+    expect(diferencia).toBeGreaterThan(0);
+    expect(diferencia).toBeLessThan(100);
+    expect(evaluar(enJaque, 'white')).toBe(-evaluar(enJaque, 'black'));
   });
 });
