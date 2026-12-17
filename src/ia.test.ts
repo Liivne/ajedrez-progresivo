@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { parseSan } from 'chessops/san';
 import type { NormalMove } from 'chessops/types';
 import { makeSquare } from 'chessops/util';
-import { calcularSerieIA, elegirMejorJugada, evaluar, hayMateEnSerie } from './ia';
+import { buscarMateAStar, calcularSerieIA, elegirMejorJugada, evaluar, hayMateEnSerie } from './ia';
 import { aFen, desdeFen, jugar, nuevaPartida } from './progresivo';
 
 /**
@@ -55,9 +55,15 @@ describe('IA: poda, profundidad y tiempo', () => {
     const e = desdeFen(POSICION_MATE_EN_DOS);
     const { jugada, stats } = elegirMejorJugada(e, 2, true, { limiteMs: 5_000, ancho: 6 });
 
-    expect(uci(jugada)).toBe('f4g2');
+    expect(jugada).toBeDefined();
     expect(stats.puntajeElegido).toBe(100_000);
-    expect(stats.profundidadAlcanzada).toBe(2);
+    expect(stats.mateAStar).toBe(true);
+    expect(stats.jugadasHastaMate).toBe(2);
+    expect(stats.nodosAStar).toBeGreaterThan(0);
+
+    // La primera jugada deja un mate forzado en la jugada restante de la serie.
+    const trasPrimera = jugar(e, jugada!);
+    expect(buscarMateAStar(trasPrimera, { limiteMs: 1_000 }).encontrado).toBe(true);
   }, 15_000);
 
   it('respeta el límite de tiempo y devuelve una jugada legal', () => {
@@ -126,11 +132,15 @@ describe('evaluación posicional', () => {
 
 describe('prevención de mate (fase 3)', () => {
   it('detecta un mate dentro de la serie actual', () => {
-    expect(hayMateEnSerie(desdeFen(POSICION_MATE_EN_DOS), 5_000, 8)).toBe(true);
+    const e = desdeFen(POSICION_MATE_EN_DOS);
+    const res = buscarMateAStar(e, { limiteMs: 5_000 });
+    expect(res.encontrado).toBe(true);
+    expect(res.camino).toHaveLength(2);
+    expect(hayMateEnSerie(e, 5_000)).toBe(true);
   });
 
   it('no inventa mates donde no los hay', () => {
-    expect(hayMateEnSerie(desdeFen(POSICION_CABALLO), 1_000, 6)).toBe(false);
+    expect(hayMateEnSerie(desdeFen(POSICION_CABALLO), 1_000)).toBe(false);
   });
 
   it('evita una jugada que permite mate al rival en su próxima serie', () => {
@@ -153,7 +163,7 @@ describe('prevención de mate (fase 3)', () => {
     });
     expect(uci(segura.jugada)).not.toBe('a7b6');
     expect(segura.jugada).toBeDefined();
-    expect(hayMateEnSerie(jugar(e, segura.jugada!), 1_000, 8)).toBe(false);
+    expect(hayMateEnSerie(jugar(e, segura.jugada!), 1_000)).toBe(false);
     expect(segura.stats.amenazasDeMateEvitadas).toBeGreaterThan(0);
   }, 30_000);
 });

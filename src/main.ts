@@ -180,6 +180,13 @@ function mostrarPensandoIA() {
 
 function mostrarStatsIA(s: EstadisticasIA) {
   const el = $('ia-stats');
+  if (s.mateAStar) {
+    el.textContent =
+      `IA: mate en ${s.jugadasHastaMate} jugada(s) (A* · ` +
+      `${s.nodosAStar.toLocaleString('es')} nodos · ${s.tiempoMs.toFixed(0)} ms)`;
+    el.hidden = false;
+    return;
+  }
   const partes = [
     `IA: profundidad ${s.profundidadAlcanzada}`,
     `${s.nodosVisitados.toLocaleString('es')} nodos`,

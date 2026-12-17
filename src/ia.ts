@@ -1,3 +1,4 @@
+import { attacks, kingAttacks } from 'chessops/attacks';
 import type { Color, NormalMove, Role, Square } from 'chessops/types';
 import { aFen, destinos, type Estado, esPromocion, jugar } from './progresivo';
 
@@ -138,6 +139,12 @@ export interface EstadisticasIA {
   abortada: boolean;
   /** Jugadas de raíz descartadas porque permitían mate al rival en su serie. */
   amenazasDeMateEvitadas: number;
+  /** Se encontró y devolvió un mate mediante la búsqueda A*. */
+  mateAStar: boolean;
+  /** Longitud de la secuencia de mate encontrada por A* (0 si no hay). */
+  jugadasHastaMate: number;
+  /** Nodos expandidos por el buscador A* de mates. */
+  nodosAStar: number;
 }
 
 export interface OpcionesIA {
@@ -147,6 +154,8 @@ export interface OpcionesIA {
   ancho?: number;
   /** Descarta jugadas que dejan al rival un mate forzado en su próxima serie. */
   prevenirMate?: boolean;
+  /** Antes de minimax, busca un mate propio con A* (fase 1). */
+  buscarMates?: boolean;
 }
 
 type FlagTT = 'exacta' | 'alfa' | 'beta';
@@ -222,8 +231,7 @@ function mismaJugada(a: NormalMove, b: NormalMove): boolean {
   return a.from === b.from && a.to === b.to && a.promotion === b.promotion;
 }
 
-/** 2. Generador y Ordenador de jugadas (clave para que Alfa-Beta pode rápido) */
-function obtenerJugadasOrdenadas(e: Estado): JugadaCandidata[] {
+function generarMovimientosLegales(e: Estado): NormalMove[] {
   const movimientos: NormalMove[] = [];
   const rolesPromo: Role[] = ['queen', 'knight', 'rook', 'bishop'];
 
@@ -237,7 +245,12 @@ function obtenerJugadasOrdenadas(e: Estado): JugadaCandidata[] {
       }
     }
   }
+  return movimientos;
+}
 
+/** 2. Generador y Ordenador de jugadas (clave para que Alfa-Beta pode rápido) */
+function obtenerJugadasOrdenadas(e: Estado): JugadaCandidata[] {
+  const movimientos = generarMovimientosLegales(e);
   const candidatas = movimientos.map(move => {
     const sig = jugar(e, move, false);
     return { move, sig, prioridad: prioridadJugada(e, move, sig) };
@@ -265,60 +278,172 @@ function limiteJugadas(e: Estado, total: number, ancho: number): number {
   return Math.min(total, ancho);
 }
 
-function buscarMateEnSerie(
-  e: Estado,
-  colorAtacante: Color,
-  deadline: number,
-  ancho: number,
-  visitadas: Set<string>,
-  nodos: { n: number },
-): boolean {
-  if (e.resultado) {
-    return e.resultado.motivo === 'mate' && e.resultado.ganador === colorAtacante;
+export interface OpcionesMateAStar {
+  limiteMs?: number;
+  /**
+   * Peso del término de distancia de A* (relativo al largo restante de la
+   * serie). 0 degrada a búsqueda best-first guiada solo por la heurística.
+   */
+  pesoDistancia?: number;
+}
+
+export interface ResultadoMateAStar {
+  encontrado: boolean;
+  camino: NormalMove[];
+  nodos: number;
+  abortada: boolean;
+}
+
+interface NodoAStar {
+  estado: Estado;
+  camino: NormalMove[];
+  prioridad: number;
+}
+
+class MonticuloMax {
+  private elementos: NodoAStar[] = [];
+
+  get tamaño(): number {
+    return this.elementos.length;
   }
-  if ((++nodos.n & 63) === 0 && performance.now() >= deadline) return false;
 
-  const clave = aFen(e);
-  if (visitadas.has(clave)) return false;
-  visitadas.add(clave);
-
-  const jugadas = obtenerJugadasOrdenadas(e);
-  const limite = limiteJugadas(e, jugadas.length, Math.max(ancho, 8));
-  if (jugadas.length > limite) jugadas.length = limite;
-
-  for (const { sig } of jugadas) {
-    if (performance.now() >= deadline) return false;
-    if (sig.resultado?.motivo === 'mate') {
-      if (sig.resultado.ganador === colorAtacante) return true;
-      continue;
+  insertar(nodo: NodoAStar): void {
+    const a = this.elementos;
+    a.push(nodo);
+    let i = a.length - 1;
+    while (i > 0) {
+      const padre = (i - 1) >> 1;
+      if (a[padre].prioridad >= a[i].prioridad) break;
+      [a[padre], a[i]] = [a[i], a[padre]];
+      i = padre;
     }
-    if (sig.resultado) continue; // tablas
-    // Un jaque o el final de la serie terminan el turno: ya no hay mate en ESTA serie.
-    if (sig.hechas === 0) continue;
-    if (buscarMateEnSerie(sig, colorAtacante, deadline, ancho, visitadas, nodos)) return true;
   }
 
-  return false;
+  extraer(): NodoAStar | undefined {
+    const a = this.elementos;
+    if (a.length === 0) return undefined;
+    const raiz = a[0];
+    const ultimo = a.pop()!;
+    if (a.length > 0) {
+      a[0] = ultimo;
+      let i = 0;
+      for (;;) {
+        const izquierdo = i * 2 + 1;
+        const derecho = izquierdo + 1;
+        let mayor = i;
+        if (izquierdo < a.length && a[izquierdo].prioridad > a[mayor].prioridad) mayor = izquierdo;
+        if (derecho < a.length && a[derecho].prioridad > a[mayor].prioridad) mayor = derecho;
+        if (mayor === i) break;
+        [a[i], a[mayor]] = [a[mayor], a[i]];
+        i = mayor;
+      }
+    }
+    return raiz;
+  }
+}
+
+/**
+ * Heurística "Covering" del artículo de Janko y Guid, adaptada al progreso
+ * escocés: cuenta cuántas veces cubren las piezas atacantes las casillas de
+ * mate alrededor del rey rival (incluido el propio rey), sumando las
+ * coberturas múltiples. Añade un pequeño bono por peones cerca de coronar.
+ */
+function heuristicaMateAStar(e: Estado, colorAtacante: Color): number {
+  const reyRival = e.pos.board.kingOf(colorAtacante === 'white' ? 'black' : 'white');
+  if (reyRival === undefined) return 0;
+
+  const casillasDeMate = kingAttacks(reyRival).with(reyRival);
+  const ocupadas = e.pos.board.occupied;
+  let valor = 0;
+
+  for (const sq of e.pos.board[colorAtacante]) {
+    const pieza = e.pos.board.get(sq);
+    if (!pieza) continue;
+    valor += attacks(pieza, sq, ocupadas).intersect(casillasDeMate).size();
+
+    if (pieza.role === 'pawn') {
+      const fila = filaRelativa(colorAtacante, sq);
+      if (fila === 6) valor += 4;
+      else if (fila === 5) valor += 2;
+      else if (fila === 4) valor += 1;
+    }
+  }
+
+  return valor;
+}
+
+/**
+ * Búsqueda de mate dentro de la serie actual con A* y la heurística Covering.
+ *
+ * Es una búsqueda de un solo jugador: se expanden las jugadas del atacante
+ * hasta encontrar un jaque mate. Un jaque sin mate o completar la serie sin
+ * mate cierra esa rama, porque el turno pasa al rival. La distancia se pondera
+ * con el largo restante de la serie, como en el A* ponderado del artículo.
+ */
+export function buscarMateAStar(e: Estado, opciones: OpcionesMateAStar = {}): ResultadoMateAStar {
+  const colorAtacante = e.pos.turn;
+  if (e.resultado) {
+    const encontrado = e.resultado.motivo === 'mate' && e.resultado.ganador === colorAtacante;
+    return { encontrado, camino: [], nodos: 0, abortada: false };
+  }
+
+  const limiteMs = Math.max(0, opciones.limiteMs ?? 1_000);
+  const deadline = performance.now() + limiteMs;
+  const maxProfundidad = Math.max(1, e.serie - e.hechas);
+  const pesoDistancia = (opciones.pesoDistancia ?? 0.25) / maxProfundidad;
+
+  const visitadas = new Set<string>();
+  const monticulo = new MonticuloMax();
+  visitadas.add(aFen(e));
+  monticulo.insertar({
+    estado: e,
+    camino: [],
+    prioridad: heuristicaMateAStar(e, colorAtacante),
+  });
+
+  let nodos = 0;
+
+  while (monticulo.tamaño > 0) {
+    if (performance.now() >= deadline) {
+      return { encontrado: false, camino: [], nodos, abortada: true };
+    }
+
+    const nodo = monticulo.extraer()!;
+    nodos++;
+
+    for (const move of generarMovimientosLegales(nodo.estado)) {
+      const sig = jugar(nodo.estado, move, false);
+      const camino = [...nodo.camino, move];
+
+      if (sig.resultado?.motivo === 'mate') {
+        if (sig.resultado.ganador === colorAtacante) {
+          return { encontrado: true, camino, nodos, abortada: false };
+        }
+        continue;
+      }
+      if (sig.resultado) continue; // tablas
+      // Un jaque o el final de la serie terminan el turno sin mate.
+      if (sig.hechas === 0) continue;
+
+      const clave = aFen(sig);
+      if (visitadas.has(clave)) continue;
+      visitadas.add(clave);
+
+      const prioridad = heuristicaMateAStar(sig, colorAtacante) - pesoDistancia * camino.length;
+      monticulo.insertar({ estado: sig, camino, prioridad });
+    }
+  }
+
+  return { encontrado: false, camino: [], nodos, abortada: false };
 }
 
 /**
  * ¿El jugador que tiene el turno puede dar mate dentro de su serie actual?
- *
- * Solo se exploran las jugadas de esa serie. Si en el camino da jaque, la serie
- * termina (y si no era mate, el rival podrá responder en la serie siguiente),
- * así que no hace falta simular la respuesta del rival aquí.
+ * Usa la búsqueda A* con heurística Covering.
  */
-export function hayMateEnSerie(e: Estado, limiteMs = 1_000, ancho = 10): boolean {
+export function hayMateEnSerie(e: Estado, limiteMs = 1_000): boolean {
   if (e.resultado) return e.resultado.motivo === 'mate' && e.resultado.ganador === e.pos.turn;
-  const deadline = performance.now() + Math.max(0, limiteMs);
-  return buscarMateEnSerie(
-    e,
-    e.pos.turn,
-    deadline,
-    Math.max(2, Math.floor(ancho)),
-    new Set(),
-    { n: 0 },
-  );
+  return buscarMateAStar(e, { limiteMs }).encontrado;
 }
 
 /**
@@ -339,7 +464,7 @@ function hayAmenazaMate(sig: Estado, ctx: Contexto): boolean {
     return false;
   }
 
-  const amenaza = hayMateEnSerie(sig, restante, Math.max(ctx.ancho, 10));
+  const amenaza = hayMateEnSerie(sig, restante);
   ctx.cacheMate.set(clave, amenaza);
   if (amenaza) ctx.amenazasEvitadas++;
   return amenaza;
@@ -567,8 +692,13 @@ export function elegirMejorJugada(
   const ancho = Math.max(2, Math.floor(opciones.ancho ?? 6));
   const profundidadMaxima = Math.max(1, Math.floor(seriesProfundidad));
   const prevenirMate = opciones.prevenirMate ?? true;
+  const buscarMates = opciones.buscarMates ?? true;
   const totalMs = Math.max(0, limiteMs);
   const reservaMateMs = prevenirMate ? Math.max(5, Math.floor(totalMs * 0.25)) : 0;
+  const reservaMatePropioMs =
+    buscarMates && totalMs > 0
+      ? Math.min(1_000, totalMs, Math.max(1, Math.floor(totalMs * 0.15)))
+      : 0;
   const deadlineTotal = inicio + totalMs;
 
   const ctx: Contexto = {
@@ -601,8 +731,40 @@ export function elegirMejorJugada(
         posicionesUnicas: 0,
         abortada: false,
         amenazasDeMateEvitadas: 0,
+        mateAStar: false,
+        jugadasHastaMate: 0,
+        nodosAStar: 0,
       },
     };
+  }
+
+  // Fase 1: antes de minimax, buscar un mate propio con A* (heurística Covering).
+  // Si aparece, se devuelve directamente la primera jugada de la secuencia.
+  let nodosAStar = 0;
+  if (reservaMatePropioMs > 0) {
+    const resMate = buscarMateAStar(e, { limiteMs: reservaMatePropioMs });
+    nodosAStar = resMate.nodos;
+    if (resMate.encontrado && resMate.camino.length > 0) {
+      const tiempoMs = Number((performance.now() - inicio).toFixed(2));
+      const stats: EstadisticasIA = {
+        nodosVisitados: resMate.nodos,
+        podasRealizadas: 0,
+        tiempoMs,
+        puntajeElegido: 100_000,
+        profundidadAlcanzada: 0,
+        posicionesUnicas: 0,
+        abortada: false,
+        amenazasDeMateEvitadas: 0,
+        mateAStar: true,
+        jugadasHastaMate: resMate.camino.length,
+        nodosAStar,
+      };
+      console.log(
+        `[IA Mate A* | Serie ${e.serie} (${e.hechas + 1}/${e.serie}) | ${resMate.camino.length} jugada(s)]`,
+        stats,
+      );
+      return { jugada: resMate.camino[0], stats };
+    }
   }
 
   let mejorJugada: NormalMove | undefined;
@@ -650,6 +812,9 @@ export function elegirMejorJugada(
     posicionesUnicas: ctx.tt.size,
     abortada: ctx.abortada,
     amenazasDeMateEvitadas: ctx.amenazasEvitadas,
+    mateAStar: false,
+    jugadasHastaMate: 0,
+    nodosAStar,
   };
 
   console.log(
