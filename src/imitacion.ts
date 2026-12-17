@@ -355,6 +355,7 @@ export function entrenarPesosImitacion(
   const aleatorio = crearGeneradorAleatorio(opciones.semilla ?? 1);
   const indices = ejemplos.map((_, i) => i);
   const historial: EpocaEntrenamientoImitacion[] = [];
+  const diff = new Array<number>(NUM_DIMENSIONES_EVALUACION);
 
   const perdidaInicial = perdidaConVector(ejemplos, vector);
   const precisionInicial = precisionConVector(ejemplos, vector);
@@ -372,7 +373,6 @@ export function entrenarPesosImitacion(
       if (alternativas.length === 0) continue;
 
       for (const alternativa of alternativas) {
-        const diff = new Array<number>(NUM_DIMENSIONES_EVALUACION);
         let norma2 = 0;
         for (let d = 0; d < NUM_DIMENSIONES_EVALUACION; d++) {
           const valor =
