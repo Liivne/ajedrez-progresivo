@@ -96,6 +96,17 @@ npm run entrenar-imitacion -- --partidas 1 --max-series 4 --max-ejemplos 30 \
   --profundidad 1 --epocas 20 --salida pesos-imitacion.json
 ```
 
+Para entrenar durante un tiempo acotado, el script genera ejemplos por bloques,
+reserva un conjunto de validación, guarda checkpoints periódicos y conserva los
+pesos con mejor validación:
+
+```bash
+npm run entrenar-imitacion -- --minutos 60 --max-series 4 --max-ejemplos 25000 \
+  --bloque-ejemplos 4 --validacion-ejemplos 50 --profundidad 2 --limite-ms 200 \
+  --semilla 2026 --checkpoint-segundos 60 --log-segundos 60 \
+  --salida pesos-imitacion.json
+```
+
 ## Archivos
 
 - `src/progresivo.ts`: **el motor**. Todo el estado y las reglas de la variante, sin DOM ni
@@ -112,6 +123,8 @@ npm run entrenar-imitacion -- --partidas 1 --max-series 4 --max-ejemplos 30 \
 - `src/estilo.css`: estilos del panel, la lista de series y el selector de promoción.
 - `index.html`: esqueleto de la página (tablero + panel).
 - `scripts/entrenar-imitacion.mjs`: script de entrenamiento por imitación.
+- `pesos-imitacion.json`: pesos obtenidos en una sesión de entrenamiento por imitación
+  de una hora; se pueden cargar desde el panel de pesos de la interfaz.
 - `package.json`, `tsconfig.json`, `.gitignore`: configuración del proyecto.
 
 ## El motor en dos minutos
