@@ -659,3 +659,40 @@ export function elegirMejorJugada(
 
   return { jugada: mejorJugada, stats };
 }
+
+export interface JugadaSerieIA {
+  fenAntes: string;
+  jugada: NormalMove;
+  stats: EstadisticasIA;
+}
+
+/**
+ * Calcula todas las jugadas que le quedan a la IA en su serie actual.
+ *
+ * Se detiene cuando el turno cambia (se completó la serie o un jaque la cortó)
+ * o cuando la partida termina. `alCalcular` permite transmitir cada jugada en
+ * cuanto está lista, sin esperar a que se calcule el resto de la serie.
+ */
+export function calcularSerieIA(
+  e: Estado,
+  profundidad = 2,
+  opciones: OpcionesIA = {},
+  alCalcular?: (item: JugadaSerieIA) => void,
+): JugadaSerieIA[] {
+  const colorSerie = e.pos.turn;
+  let estado = e;
+  const jugadas: JugadaSerieIA[] = [];
+
+  while (!estado.resultado && estado.pos.turn === colorSerie) {
+    const fenAntes = aFen(estado);
+    const { jugada, stats } = elegirMejorJugada(estado, profundidad, true, opciones);
+    if (!jugada) break;
+
+    const item: JugadaSerieIA = { fenAntes, jugada, stats };
+    jugadas.push(item);
+    alCalcular?.(item);
+    estado = jugar(estado, jugada, false);
+  }
+
+  return jugadas;
+}

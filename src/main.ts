@@ -5,7 +5,8 @@ import '@lichess-org/chessground/assets/chessground.base.css';
 import '@lichess-org/chessground/assets/chessground.brown.css';
 import '@lichess-org/chessground/assets/chessground.cburnett.css';
 import './estilo.css';
-import { elegirMejorJugada, type EstadisticasIA } from './ia';
+import type { EstadisticasIA } from './ia';
+import type { MensajeWorkerIA, SolicitudSerieIA } from './ia.worker';
 
 import { makeBoardFen } from 'chessops/fen';
 import type { Color, NormalMove, Role } from 'chessops/types';
@@ -33,11 +34,19 @@ const MOTIVOS = {
 
 const LIMITE_IA_MS = 6_000;
 const ANCHO_IA = 6;
+const PROFUNDIDAD_IA = 2;
+const RETRASO_JUGADA_IA_MS = 450;
 
 let pila: Estado[] = [nuevaPartida()];
 let orientacion: Color = 'white';
-let generacion = 0;
 const actual = () => pila[pila.length - 1];
+
+type ItemJugadaIA = Extract<MensajeWorkerIA, { tipo: 'jugada' }>;
+
+let workerIA: Worker | undefined;
+let idSolicitudIA = 0;
+let colaJugadasIA: ItemJugadaIA[] = [];
+let temporizadorIA: ReturnType<typeof setTimeout> | undefined;
 
 const cg: Api = Chessground($('tablero'), {
   coordinates: true,
@@ -56,28 +65,117 @@ function alMover(orig: Key, dest: Key) {
   } else aplicar(move);
 }
 
-function aplicar(move: NormalMove) {
+function aplicar(move: NormalMove, origen: 'humano' | 'ia' = 'humano') {
+  if (origen === 'humano') cancelarIA();
+
   const e = actual();
   const sig = jugar(e, move);
   pila.push(sig);
   if (sig.hechas === 0 && !sig.resultado && $<HTMLInputElement>('auto-girar').checked) orientacion = sig.pos.turn;
   dibujar();
 
-  // Si ahora le toca a las negras (la IA), que juegue automáticamente
-  if (!sig.resultado && sig.pos.turn === 'black') {
-    const gen = generacion;
-    const esperado = actual();
-    setTimeout(() => {
-      // Si el usuario deshizo, cargó otra posición o movió mientras tanto, no jugar.
-      if (gen !== generacion || actual() !== esperado || actual().resultado) return;
-      const { jugada, stats } = elegirMejorJugada(actual(), 2, true, {
-        limiteMs: LIMITE_IA_MS,
-        ancho: ANCHO_IA,
-      });
-      mostrarStatsIA(stats);
-      if (jugada) aplicar(jugada);
-    }, 600);
+  // Si ahora le toca a las negras (la IA), calcular y reproducir su serie completa.
+  if (origen === 'humano' && !sig.resultado && sig.pos.turn === 'black') {
+    solicitarSerieIA(sig);
   }
+}
+
+function crearWorkerIA(): Worker {
+  if (!workerIA) {
+    workerIA = new Worker(new URL('./ia.worker.ts', import.meta.url), { type: 'module' });
+    workerIA.onmessage = (ev: MessageEvent<MensajeWorkerIA>) => recibirMensajeIA(ev.data);
+    workerIA.onerror = ev => {
+      const mensaje = ev.message || 'error desconocido';
+      cancelarIA();
+      const el = $('ia-stats');
+      el.textContent = `IA: error (${mensaje})`;
+      el.hidden = false;
+    };
+  }
+  return workerIA;
+}
+
+function cancelarIA() {
+  idSolicitudIA++;
+  colaJugadasIA = [];
+  if (temporizadorIA !== undefined) {
+    clearTimeout(temporizadorIA);
+    temporizadorIA = undefined;
+  }
+  if (workerIA) {
+    workerIA.terminate();
+    workerIA = undefined;
+  }
+}
+
+function solicitarSerieIA(e: Estado = actual()) {
+  if (e.resultado || e.pos.turn !== 'black') return;
+
+  cancelarIA();
+  const id = idSolicitudIA;
+  mostrarPensandoIA();
+  const worker = crearWorkerIA();
+  const solicitud: SolicitudSerieIA = {
+    tipo: 'serie',
+    id,
+    fen: aFen(e),
+    colorIA: 'black',
+    profundidad: PROFUNDIDAD_IA,
+    opciones: { limiteMs: LIMITE_IA_MS, ancho: ANCHO_IA },
+  };
+  worker.postMessage(solicitud);
+}
+
+function recibirMensajeIA(msg: MensajeWorkerIA) {
+  if (msg.id !== idSolicitudIA) return;
+
+  if (msg.tipo === 'jugada') {
+    colaJugadasIA.push(msg);
+    programarReproduccionIA();
+    return;
+  }
+
+  if (msg.tipo === 'error') {
+    cancelarIA();
+    const el = $('ia-stats');
+    el.textContent = `IA: error (${msg.mensaje})`;
+    el.hidden = false;
+  }
+}
+
+function programarReproduccionIA() {
+  if (temporizadorIA !== undefined || colaJugadasIA.length === 0) return;
+  temporizadorIA = setTimeout(() => {
+    temporizadorIA = undefined;
+    reproducirSiguienteIA();
+  }, RETRASO_JUGADA_IA_MS);
+}
+
+function reproducirSiguienteIA() {
+  const item = colaJugadasIA.shift();
+  if (!item || item.id !== idSolicitudIA) return;
+
+  if (aFen(actual()) !== item.fenAntes) {
+    cancelarIA();
+    return;
+  }
+
+  try {
+    mostrarStatsIA(item.stats);
+    aplicar(item.jugada, 'ia');
+  } catch (err) {
+    console.error('No se pudo aplicar la jugada de la IA', err);
+    cancelarIA();
+    return;
+  }
+
+  if (colaJugadasIA.length > 0) programarReproduccionIA();
+}
+
+function mostrarPensandoIA() {
+  const el = $('ia-stats');
+  el.textContent = 'IA pensando…';
+  el.hidden = false;
 }
 
 function mostrarStatsIA(s: EstadisticasIA) {
@@ -198,14 +296,14 @@ function elegirPromocion(color: Color, dest: Key, listo: (role?: Role) => void) 
 }
 
 $('nueva').onclick = () => {
-  generacion++;
+  cancelarIA();
   pila = [nuevaPartida()];
   orientacion = 'white';
   ocultarStatsIA();
   dibujar();
 };
 $('deshacer').onclick = () => {
-  generacion++;
+  cancelarIA();
   if (pila.length > 1) pila.pop();
   ocultarStatsIA();
   dibujar();
@@ -217,11 +315,13 @@ $('girar').onclick = () => {
 $('cargar-fen').onclick = () => {
   const error = $('error-fen');
   try {
-    pila = [desdeFen($<HTMLInputElement>('fen').value)];
-    generacion++;
+    const estado = desdeFen($<HTMLInputElement>('fen').value);
+    cancelarIA();
+    pila = [estado];
     ocultarStatsIA();
     error.hidden = true;
     dibujar();
+    if (!estado.resultado && estado.pos.turn === 'black') solicitarSerieIA(estado);
   } catch (err) {
     error.textContent = (err as Error).message;
     error.hidden = false;

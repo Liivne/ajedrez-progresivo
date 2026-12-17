@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { parseSan } from 'chessops/san';
 import type { NormalMove } from 'chessops/types';
 import { makeSquare } from 'chessops/util';
-import { elegirMejorJugada, evaluar, hayMateEnSerie } from './ia';
+import { calcularSerieIA, elegirMejorJugada, evaluar, hayMateEnSerie } from './ia';
 import { aFen, desdeFen, jugar, nuevaPartida } from './progresivo';
 
 /**
@@ -155,5 +155,27 @@ describe('prevención de mate (fase 3)', () => {
     expect(segura.jugada).toBeDefined();
     expect(hayMateEnSerie(jugar(e, segura.jugada!), 1_000, 8)).toBe(false);
     expect(segura.stats.amenazasDeMateEvitadas).toBeGreaterThan(0);
+  }, 30_000);
+});
+
+describe('serie completa de la IA (fase 4)', () => {
+  it('calcula todas las jugadas de la serie hasta cambiar de turno', () => {
+    const e = desdeFen('4k3/4p3/8/8/8/8/4P3/4K3 b - - 1 2 +0');
+    const avisos: string[] = [];
+    const jugadas = calcularSerieIA(e, 1, { limiteMs: 3_000, ancho: 4 }, item => {
+      avisos.push(item.fenAntes);
+    });
+
+    expect(jugadas).toHaveLength(2);
+    expect(avisos).toEqual(jugadas.map(j => j.fenAntes));
+
+    let estado = e;
+    for (const item of jugadas) {
+      expect(item.fenAntes).toBe(aFen(estado));
+      estado = jugar(estado, item.jugada);
+    }
+    expect(estado.pos.turn).toBe('white');
+    expect(estado.hechas).toBe(0);
+    expect(estado.serie).toBe(3);
   }, 30_000);
 });
