@@ -136,6 +136,8 @@ export interface EstadisticasIA {
   posicionesUnicas: number;
   /** La búsqueda se cortó por el límite de tiempo. */
   abortada: boolean;
+  /** Jugadas de raíz descartadas porque permitían mate al rival en su serie. */
+  amenazasDeMateEvitadas: number;
 }
 
 export interface OpcionesIA {
@@ -143,6 +145,8 @@ export interface OpcionesIA {
   limiteMs?: number;
   /** Número máximo de jugadas que se expanden por nodo (búsqueda selectiva). */
   ancho?: number;
+  /** Descarta jugadas que dejan al rival un mate forzado en su próxima serie. */
+  prevenirMate?: boolean;
 }
 
 type FlagTT = 'exacta' | 'alfa' | 'beta';
@@ -159,6 +163,15 @@ interface Contexto {
   usarPoda: boolean;
   ancho: number;
   deadline: number;
+  /** Límite absoluto, incluyendo el presupuesto reservado para evitar mates. */
+  deadlineTotal: number;
+  /** Tiempo reservado para comprobar amenazas de mate del rival. */
+  presupuestoMateMs: number;
+  /** Tope de tiempo para comprobar una sola jugada candidata. */
+  matePorJugadaMs: number;
+  prevenirMate: boolean;
+  amenazasEvitadas: number;
+  cacheMate: Map<string, boolean>;
   nodos: number;
   podas: number;
   abortada: boolean;
@@ -250,6 +263,86 @@ function limiteJugadas(e: Estado, total: number, ancho: number): number {
   // descartada puede ser la única jugada legal.
   if (e.hechas === 0 && e.pos.isCheck()) return total;
   return Math.min(total, ancho);
+}
+
+function buscarMateEnSerie(
+  e: Estado,
+  colorAtacante: Color,
+  deadline: number,
+  ancho: number,
+  visitadas: Set<string>,
+  nodos: { n: number },
+): boolean {
+  if (e.resultado) {
+    return e.resultado.motivo === 'mate' && e.resultado.ganador === colorAtacante;
+  }
+  if ((++nodos.n & 63) === 0 && performance.now() >= deadline) return false;
+
+  const clave = aFen(e);
+  if (visitadas.has(clave)) return false;
+  visitadas.add(clave);
+
+  const jugadas = obtenerJugadasOrdenadas(e);
+  const limite = limiteJugadas(e, jugadas.length, Math.max(ancho, 8));
+  if (jugadas.length > limite) jugadas.length = limite;
+
+  for (const { sig } of jugadas) {
+    if (performance.now() >= deadline) return false;
+    if (sig.resultado?.motivo === 'mate') {
+      if (sig.resultado.ganador === colorAtacante) return true;
+      continue;
+    }
+    if (sig.resultado) continue; // tablas
+    // Un jaque o el final de la serie terminan el turno: ya no hay mate en ESTA serie.
+    if (sig.hechas === 0) continue;
+    if (buscarMateEnSerie(sig, colorAtacante, deadline, ancho, visitadas, nodos)) return true;
+  }
+
+  return false;
+}
+
+/**
+ * ¿El jugador que tiene el turno puede dar mate dentro de su serie actual?
+ *
+ * Solo se exploran las jugadas de esa serie. Si en el camino da jaque, la serie
+ * termina (y si no era mate, el rival podrá responder en la serie siguiente),
+ * así que no hace falta simular la respuesta del rival aquí.
+ */
+export function hayMateEnSerie(e: Estado, limiteMs = 1_000, ancho = 10): boolean {
+  if (e.resultado) return e.resultado.motivo === 'mate' && e.resultado.ganador === e.pos.turn;
+  const deadline = performance.now() + Math.max(0, limiteMs);
+  return buscarMateEnSerie(
+    e,
+    e.pos.turn,
+    deadline,
+    Math.max(2, Math.floor(ancho)),
+    new Set(),
+    { n: 0 },
+  );
+}
+
+/**
+ * Comprueba, con caché y un tope de tiempo, si el rival puede dar mate en su
+ * próxima serie. Solo tiene sentido cuando la jugada evaluada termina nuestra
+ * serie (`sig.hechas === 0`): hasta entonces el rival no mueve.
+ */
+function hayAmenazaMate(sig: Estado, ctx: Contexto): boolean {
+  if (!ctx.prevenirMate || sig.resultado || sig.hechas !== 0) return false;
+
+  const clave = aFen(sig);
+  const previa = ctx.cacheMate.get(clave);
+  if (previa !== undefined) return previa;
+
+  const restante = Math.min(ctx.matePorJugadaMs, ctx.deadlineTotal - performance.now());
+  if (restante <= 0) {
+    ctx.cacheMate.set(clave, false);
+    return false;
+  }
+
+  const amenaza = hayMateEnSerie(sig, restante, Math.max(ctx.ancho, 10));
+  ctx.cacheMate.set(clave, amenaza);
+  if (amenaza) ctx.amenazasEvitadas++;
+  return amenaza;
 }
 
 /**
@@ -379,12 +472,13 @@ function buscarRaiz(
   profundidad: number,
   ctx: Contexto,
   preferida?: NormalMove,
+  candidatas?: JugadaCandidata[],
 ): ResultadoRaiz {
-  const jugadas = obtenerJugadasOrdenadas(e);
+  const jugadas = candidatas ? [...candidatas] : obtenerJugadasOrdenadas(e);
   if (preferida) ponerPrimero(jugadas, preferida);
 
   // En la raíz conviene mirar un poco más ancho: es la decisión que más importa.
-  const anchoRaiz = Math.max(ctx.ancho, 8);
+  const anchoRaiz = candidatas ? jugadas.length : Math.max(ctx.ancho, 8);
   const limite = limiteJugadas(e, jugadas.length, anchoRaiz);
   if (jugadas.length > limite) jugadas.length = limite;
 
@@ -430,6 +524,32 @@ function buscarRaiz(
   return { jugada: mejorJugada, valor: mejorValor, abortada };
 }
 
+/**
+ * Fase de prevención de mate: si la jugada elegida termina nuestra serie y
+ * deja al rival un mate forzado en la suya, busca entre las alternativas
+ * seguras y devuelve la mejor (con una búsqueda superficial si queda tiempo).
+ */
+function evitarMateRival(e: Estado, elegida: NormalMove, ctx: Contexto): NormalMove {
+  if (!ctx.prevenirMate) return elegida;
+
+  const sig = jugar(e, elegida, false);
+  if (!hayAmenazaMate(sig, ctx)) return elegida;
+
+  const seguras: JugadaCandidata[] = [];
+  for (const candidata of obtenerJugadasOrdenadas(e)) {
+    if (mismaJugada(candidata.move, elegida)) continue;
+    if (!hayAmenazaMate(candidata.sig, ctx)) seguras.push(candidata);
+  }
+
+  // Si todas las jugadas permiten mate, no hay nada que prevenir.
+  if (seguras.length === 0) return elegida;
+
+  // El presupuesto reservado se usa aquí: profundidad 1 entre las seguras.
+  ctx.deadline = ctx.deadlineTotal;
+  const res = buscarRaiz(e, 1, ctx, undefined, seguras);
+  return res.jugada ?? seguras[0].move;
+}
+
 /** Punto de entrada: devuelve el siguiente movimiento individual para la IA. */
 /**
  * Devuelve la mejor jugada junto con las estadísticas de exploración.
@@ -446,12 +566,22 @@ export function elegirMejorJugada(
   const limiteMs = opciones.limiteMs ?? 8_000;
   const ancho = Math.max(2, Math.floor(opciones.ancho ?? 6));
   const profundidadMaxima = Math.max(1, Math.floor(seriesProfundidad));
+  const prevenirMate = opciones.prevenirMate ?? true;
+  const totalMs = Math.max(0, limiteMs);
+  const reservaMateMs = prevenirMate ? Math.max(5, Math.floor(totalMs * 0.25)) : 0;
+  const deadlineTotal = inicio + totalMs;
 
   const ctx: Contexto = {
     colorIA: e.pos.turn,
     usarPoda,
     ancho,
-    deadline: inicio + Math.max(0, limiteMs),
+    deadline: deadlineTotal - reservaMateMs,
+    deadlineTotal,
+    presupuestoMateMs: reservaMateMs,
+    matePorJugadaMs: Math.max(5, Math.floor(reservaMateMs / 8)),
+    prevenirMate,
+    amenazasEvitadas: 0,
+    cacheMate: new Map(),
     nodos: 0,
     podas: 0,
     abortada: false,
@@ -470,6 +600,7 @@ export function elegirMejorJugada(
         profundidadAlcanzada: 0,
         posicionesUnicas: 0,
         abortada: false,
+        amenazasDeMateEvitadas: 0,
       },
     };
   }
@@ -499,6 +630,16 @@ export function elegirMejorJugada(
     }
   }
 
+  // Fase de prevención de mate: solo actúa si la jugada elegida entrega el
+  // turno al rival y este tiene un mate forzado en su serie.
+  if (mejorJugada) {
+    const prevenida = evitarMateRival(e, mejorJugada, ctx);
+    if (!mismaJugada(prevenida, mejorJugada)) {
+      mejorJugada = prevenida;
+      mejorValor = evaluar(jugar(e, prevenida, false), ctx.colorIA);
+    }
+  }
+
   const tiempoMs = Number((performance.now() - inicio).toFixed(2));
   const stats: EstadisticasIA = {
     nodosVisitados: ctx.nodos,
@@ -508,6 +649,7 @@ export function elegirMejorJugada(
     profundidadAlcanzada,
     posicionesUnicas: ctx.tt.size,
     abortada: ctx.abortada,
+    amenazasDeMateEvitadas: ctx.amenazasEvitadas,
   };
 
   console.log(

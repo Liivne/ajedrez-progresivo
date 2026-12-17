@@ -89,6 +89,9 @@ function mostrarStatsIA(s: EstadisticasIA) {
     `${s.posicionesUnicas.toLocaleString('es')} posiciones únicas`,
   ];
   if (s.abortada) partes.push('límite de tiempo alcanzado');
+  if (s.amenazasDeMateEvitadas > 0) {
+    partes.push(`${s.amenazasDeMateEvitadas} amenaza(s) de mate evitada(s)`);
+  }
   el.textContent = partes.join(' · ');
   el.hidden = false;
 }

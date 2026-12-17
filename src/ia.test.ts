@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { parseSan } from 'chessops/san';
 import type { NormalMove } from 'chessops/types';
 import { makeSquare } from 'chessops/util';
-import { elegirMejorJugada, evaluar } from './ia';
+import { elegirMejorJugada, evaluar, hayMateEnSerie } from './ia';
 import { aFen, desdeFen, jugar, nuevaPartida } from './progresivo';
 
 /**
@@ -122,4 +122,38 @@ describe('evaluación posicional', () => {
     expect(diferencia).toBeLessThan(100);
     expect(evaluar(enJaque, 'white')).toBe(-evaluar(enJaque, 'black'));
   });
+});
+
+describe('prevención de mate (fase 3)', () => {
+  it('detecta un mate dentro de la serie actual', () => {
+    expect(hayMateEnSerie(desdeFen(POSICION_MATE_EN_DOS), 5_000, 8)).toBe(true);
+  });
+
+  it('no inventa mates donde no los hay', () => {
+    expect(hayMateEnSerie(desdeFen(POSICION_CABALLO), 1_000, 6)).toBe(false);
+  });
+
+  it('evita una jugada que permite mate al rival en su próxima serie', () => {
+    // Negras (IA) están en la última jugada de su serie. axb6 gana un caballo,
+    // pero deja la última fila sin escape: Re8#. h6 (u otra jugada que abra
+    // h7) evita el mate.
+    const e = desdeFen('6k1/p4ppp/1N6/8/8/8/8/4R1K1 b - - 1 2 +1');
+
+    const codiciosa = elegirMejorJugada(e, 1, true, {
+      limiteMs: 2_000,
+      ancho: 6,
+      prevenirMate: false,
+    });
+    expect(uci(codiciosa.jugada)).toBe('a7b6');
+
+    const segura = elegirMejorJugada(e, 1, true, {
+      limiteMs: 2_000,
+      ancho: 6,
+      prevenirMate: true,
+    });
+    expect(uci(segura.jugada)).not.toBe('a7b6');
+    expect(segura.jugada).toBeDefined();
+    expect(hayMateEnSerie(jugar(e, segura.jugada!), 1_000, 8)).toBe(false);
+    expect(segura.stats.amenazasDeMateEvitadas).toBeGreaterThan(0);
+  }, 30_000);
 });
