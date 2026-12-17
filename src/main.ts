@@ -7,6 +7,7 @@ import '@lichess-org/chessground/assets/chessground.cburnett.css';
 import './estilo.css';
 import type { EstadisticasIA } from './ia';
 import type { MensajeWorkerIA, SolicitudSerieIA } from './ia.worker';
+import { pesosDesdeJSON, type PesosEvaluacion } from './pesos';
 
 import { makeBoardFen } from 'chessops/fen';
 import type { Color, NormalMove, Role } from 'chessops/types';
@@ -39,6 +40,8 @@ const RETRASO_JUGADA_IA_MS = 450;
 
 let pila: Estado[] = [nuevaPartida()];
 let orientacion: Color = 'white';
+/** Pesos personalizados cargados desde JSON; undefined usa los defaults. */
+let pesosIA: PesosEvaluacion | undefined;
 const actual = () => pila[pila.length - 1];
 
 type ItemJugadaIA = Extract<MensajeWorkerIA, { tipo: 'jugada' }>;
@@ -121,7 +124,9 @@ function solicitarSerieIA(e: Estado = actual()) {
     fen: aFen(e),
     colorIA: 'black',
     profundidad: PROFUNDIDAD_IA,
-    opciones: { limiteMs: LIMITE_IA_MS, ancho: ANCHO_IA },
+    opciones: pesosIA
+      ? { limiteMs: LIMITE_IA_MS, ancho: ANCHO_IA, pesos: pesosIA }
+      : { limiteMs: LIMITE_IA_MS, ancho: ANCHO_IA },
   };
   worker.postMessage(solicitud);
 }
@@ -335,5 +340,31 @@ $('cargar-fen').onclick = () => {
   }
 };
 $('copiar-fen').onclick = () => navigator.clipboard?.writeText(aFen(actual()));
+
+$<HTMLInputElement>('pesos-archivo').addEventListener('change', async ev => {
+  const input = ev.currentTarget as HTMLInputElement;
+  const archivo = input.files?.[0];
+  const estado = $('pesos-estado');
+  if (!archivo) return;
+
+  try {
+    pesosIA = pesosDesdeJSON(await archivo.text());
+    estado.textContent = `Pesos personalizados activos: ${archivo.name} (peón ${pesosIA.valorPieza.pawn}, dama ${pesosIA.valorPieza.queen}, jaque ${pesosIA.bonoJaque})`;
+    estado.classList.remove('error');
+  } catch (err) {
+    pesosIA = undefined;
+    input.value = '';
+    estado.textContent = `No se pudo cargar: ${(err as Error).message}`;
+    estado.classList.add('error');
+  }
+});
+
+$('pesos-defecto').onclick = () => {
+  pesosIA = undefined;
+  $<HTMLInputElement>('pesos-archivo').value = '';
+  const estado = $('pesos-estado');
+  estado.textContent = 'Pesos por defecto';
+  estado.classList.remove('error');
+};
 
 dibujar();

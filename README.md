@@ -56,6 +56,45 @@ rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq e3 1 2 +0
 | `npm test` | Pruebas de reglas (Vitest) |
 | `npm run typecheck` | Revisión de tipos |
 | `npm run build` | Compila a `dist/` |
+| `npm run entrenar-imitacion` | Genera un JSON de pesos por imitación de la IA |
+
+## Pesos de evaluación y aprendizaje por imitación
+
+La evaluación posicional es lineal en 18 características (material, avance de peones,
+desarrollo, seguridad del rey, etc.). Los pesos viven en `src/pesos.ts`:
+
+- `PESOS_POR_DEFECTO` reproduce exactamente el comportamiento histórico de la IA.
+- `OpcionesIA.pesos` acepta pesos parciales o completos y se propaga a la búsqueda y al
+  worker web. Sin `pesos`, la IA usa los valores por defecto.
+- `pesosAJSON` / `pesosDesdeJSON` permiten guardar y cargar pesos.
+- En la interfaz web, el panel **Pesos de evaluación (IA)** permite cargar un JSON de pesos
+  o volver a los defaults.
+
+```ts
+import { elegirMejorJugada } from './src/ia';
+
+const { jugada } = elegirMejorJugada(estado, 2, true, {
+  limiteMs: 5_000,
+  pesos: { bonoJaque: 25, valorPieza: { pawn: 120 } },
+});
+```
+
+`src/imitacion.ts` implementa el flujo de imitación:
+
+1. `generarEjemplosImitacion(estados)` o `generarEjemplosAutojuego({ partidas, semilla })`
+   consultan a la IA experta y guardan la posición resultante de su jugada frente a
+   alternativas legales.
+2. `entrenarPesosImitacion(ejemplos)` ajusta los pesos con ranking pairwise (regresión
+   logística + SGD) e informa precisión y pérdida inicial/final.
+3. Los pesos obtenidos se pueden usar directamente en `OpcionesIA.pesos`, guardar con
+   `pesosAJSON` o cargar en la interfaz.
+
+Ejemplo de entrenamiento por script:
+
+```bash
+npm run entrenar-imitacion -- --partidas 1 --max-series 4 --max-ejemplos 30 \
+  --profundidad 1 --epocas 20 --salida pesos-imitacion.json
+```
 
 ## Archivos
 
@@ -64,9 +103,15 @@ rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq e3 1 2 +0
 - `src/progresivo.test.ts`: **la especificación ejecutable**. Cubre series, corte por jaque,
   mate, al paso, ahogado, tablas por diez series y el FEN extendido.
 - `src/main.ts`: **la interfaz**. Conecta el motor con chessground: dibuja la posición, pide la
-  promoción, gestiona deshacer/girar y carga y copia FEN.
+  promoción, gestiona deshacer/girar, carga y copia FEN, y permite cargar pesos.
+- `src/pesos.ts`: pesos de evaluación, vector de 18 características, serialización JSON y
+  conversión pesos/vector.
+- `src/imitacion.ts`: generación de datos con la IA experta y entrenamiento de pesos por
+  imitación (ranking pairwise).
+- `src/ia.ts`: búsqueda (A* de mates, alfa-beta, prevención de mate) y evaluación.
 - `src/estilo.css`: estilos del panel, la lista de series y el selector de promoción.
 - `index.html`: esqueleto de la página (tablero + panel).
+- `scripts/entrenar-imitacion.mjs`: script de entrenamiento por imitación.
 - `package.json`, `tsconfig.json`, `.gitignore`: configuración del proyecto.
 
 ## El motor en dos minutos

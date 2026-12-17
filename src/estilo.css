@@ -213,6 +213,17 @@ details summary {
   color: var(--texto);
 }
 
+.pesos input[type='file'] {
+  width: 100%;
+  margin: 8px 0;
+  font-size: 0.8rem;
+  color: var(--suave);
+}
+
+.pesos .ayuda {
+  margin: 6px 0;
+}
+
 .ayuda,
 .reglas ul {
   font-size: 0.85rem;
