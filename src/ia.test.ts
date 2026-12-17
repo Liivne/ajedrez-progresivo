@@ -78,6 +78,19 @@ describe('IA: poda, profundidad y tiempo', () => {
     expect(() => jugar(e, jugada!)).not.toThrow();
   }, 10_000);
 
+  it('respeta el límite de nodos de forma determinista', () => {
+    const e = nuevaPartida();
+    const a = elegirMejorJugada(e, 2, true, { limiteMs: 10_000, ancho: 6, limiteNodos: 64 });
+    const b = elegirMejorJugada(e, 2, true, { limiteMs: 10_000, ancho: 6, limiteNodos: 64 });
+
+    expect(a.jugada).toBeDefined();
+    expect(uci(a.jugada)).toBe(uci(b.jugada));
+    expect(a.stats.nodosVisitados).toBe(b.stats.nodosVisitados);
+    expect(a.stats.nodosVisitados).toBeGreaterThanOrEqual(64);
+    expect(a.stats.abortada).toBe(true);
+    expect(() => jugar(e, a.jugada!)).not.toThrow();
+  }, 10_000);
+
   it('jugar sin registro conserva la posición y las reglas', () => {
     let normal = nuevaPartida();
     let rapido = nuevaPartida();

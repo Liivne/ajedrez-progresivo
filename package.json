@@ -13,7 +13,8 @@
     "preview": "vite preview",
     "test": "vitest run",
     "typecheck": "tsc --noEmit",
-    "entrenar-imitacion": "node scripts/entrenar-imitacion.mjs"
+    "entrenar-imitacion": "node scripts/entrenar-imitacion.mjs",
+    "enfrentar-pesos": "node scripts/enfrentar-pesos.mjs"
   },
   "dependencies": {
     "@lichess-org/chessground": "^10.4.2",

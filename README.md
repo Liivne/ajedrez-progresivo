@@ -57,6 +57,7 @@ rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq e3 1 2 +0
 | `npm run typecheck` | Revisión de tipos |
 | `npm run build` | Compila a `dist/` |
 | `npm run entrenar-imitacion` | Genera un JSON de pesos por imitación de la IA |
+| `npm run enfrentar-pesos` | Enfrenta dos modelos de pesos en partidas progresivas |
 
 ## Pesos de evaluación y aprendizaje por imitación
 
@@ -107,6 +108,31 @@ npm run entrenar-imitacion -- --minutos 60 --max-series 4 --max-ejemplos 25000 \
   --salida pesos-imitacion.json
 ```
 
+### Enfrentar modelos
+
+`npm run enfrentar-pesos` juega partidas entre dos perfiles de evaluación. Cada pareja
+parte de la misma apertura aleatoria y cruza los colores para reducir el sesgo de salida:
+
+```bash
+npm run enfrentar-pesos -- --a defecto --b pesos-imitacion.json --parejas 20 \
+  --profundidad 1 --limite-ms 60000 --limite-nodos 200 --max-series 30 \
+  --prefijo 3 --semilla 1
+```
+
+- `--a` / `--b`: `defecto` o ruta a un JSON de pesos.
+- `--parejas`: número de aperturas (se juegan dos partidas por pareja).
+- `--limite-nodos`: límite determinista de nodos por jugada; con el mismo valor las
+  partidas son reproducibles independientemente del reloj. Si se omite, se usa el
+  límite de tiempo `--limite-ms`.
+- `--max-series`: tope de series antes de adjudicar por material convencional.
+- `--buscar-mates` / `--prevenir-mate`: activan esas fases de la búsqueda (desactivadas
+  por defecto para aislar la evaluación).
+- `--verbose`: muestra el resultado de cada partida.
+
+Los pesos de `pesos-imitacion.json` incluyen un ajuste pequeño de los términos
+posicionales (avance de peón, pareja de alfiles, desarrollo, centro, seguridad del rey
+y jaque) y mantienen los valores de material aprendidos durante la imitación.
+
 ## Archivos
 
 - `src/progresivo.ts`: **el motor**. Todo el estado y las reglas de la variante, sin DOM ni
@@ -123,8 +149,10 @@ npm run entrenar-imitacion -- --minutos 60 --max-series 4 --max-ejemplos 25000 \
 - `src/estilo.css`: estilos del panel, la lista de series y el selector de promoción.
 - `index.html`: esqueleto de la página (tablero + panel).
 - `scripts/entrenar-imitacion.mjs`: script de entrenamiento por imitación.
+- `scripts/enfrentar-pesos.mjs`: enfrentamiento reproducible entre perfiles de pesos.
 - `pesos-imitacion.json`: pesos obtenidos en una sesión de entrenamiento por imitación
-  de una hora; se pueden cargar desde el panel de pesos de la interfaz.
+  de una hora, con ajuste posterior de los términos posicionales; se pueden cargar
+  desde el panel de pesos de la interfaz.
 - `package.json`, `tsconfig.json`, `.gitignore`: configuración del proyecto.
 
 ## El motor en dos minutos

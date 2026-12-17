@@ -9,17 +9,17 @@
   },
   "bonoAvancePeon": [
     0,
-    -1.969327564873687,
-    -4.700242648836291,
-    -1.9359990180080775,
-    4.203166466216188,
-    85.92513930483402,
-    146.70145734971584
+    0,
+    0,
+    10,
+    30,
+    90,
+    150
   ],
-  "bonoParejaAlfiles": 20.957351049959463,
-  "penalizacionDesarrollo": 0.3212935547102041,
-  "bonoPeonCentral": 4.317157034025234,
-  "bonoEscudoRey": 4.734689246663963,
-  "penalizacionReyExpuesto": 12.57446235418603,
-  "bonoJaque": -1.3907110282297348
+  "bonoParejaAlfiles": 40,
+  "penalizacionDesarrollo": 16,
+  "bonoPeonCentral": 8,
+  "bonoEscudoRey": 10,
+  "penalizacionReyExpuesto": 10,
+  "bonoJaque": 0
 }

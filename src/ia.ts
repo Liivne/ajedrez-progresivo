@@ -140,6 +140,12 @@ export interface OpcionesIA {
   pesos?: PesosEvaluacionParcial;
   /** Omite los console.log de depuración (útil al generar datasets). */
   silenciarLogs?: boolean;
+  /**
+   * Límite opcional de nodos de búsqueda. Si se indica, la búsqueda se corta
+   * de forma determinista al alcanzarlo (útil para enfrentar modelos con las
+   * mismas condiciones sin depender del reloj).
+   */
+  limiteNodos?: number;
 }
 
 type FlagTT = 'exacta' | 'alfa' | 'beta';
@@ -167,6 +173,7 @@ interface Contexto {
   amenazasEvitadas: number;
   cacheMate: Map<string, boolean>;
   nodos: number;
+  nodosMax: number | undefined;
   podas: number;
   abortada: boolean;
   tt: Map<string, EntradaTT>;
@@ -475,7 +482,10 @@ function alphabeta(
   ctx: Contexto,
 ): number {
   ctx.nodos++;
-  if ((ctx.nodos & 127) === 0 && performance.now() >= ctx.deadline) {
+  if (
+    (ctx.nodos & 127) === 0 &&
+    (performance.now() >= ctx.deadline || (ctx.nodosMax !== undefined && ctx.nodos >= ctx.nodosMax))
+  ) {
     ctx.abortada = true;
     throw new BusquedaAbortada();
   }
@@ -604,7 +614,10 @@ function buscarRaiz(
   let abortada = false;
 
   for (const { move, sig } of jugadas) {
-    if (performance.now() >= ctx.deadline) {
+    if (
+      performance.now() >= ctx.deadline ||
+      (ctx.nodosMax !== undefined && ctx.nodos >= ctx.nodosMax)
+    ) {
       ctx.abortada = true;
       abortada = true;
       break;
@@ -684,6 +697,7 @@ export function elegirMejorJugada(
   const prevenirMate = opciones.prevenirMate ?? true;
   const buscarMates = opciones.buscarMates ?? true;
   const silenciarLogs = opciones.silenciarLogs ?? false;
+  const nodosMax = opciones.limiteNodos !== undefined ? Math.max(0, Math.floor(opciones.limiteNodos)) : undefined;
   const totalMs = Math.max(0, limiteMs);
   const reservaMateMs = prevenirMate ? Math.max(5, Math.floor(totalMs * 0.25)) : 0;
   const reservaMatePropioMs =
@@ -706,6 +720,7 @@ export function elegirMejorJugada(
     amenazasEvitadas: 0,
     cacheMate: new Map(),
     nodos: 0,
+    nodosMax,
     podas: 0,
     abortada: false,
     tt: new Map(),
