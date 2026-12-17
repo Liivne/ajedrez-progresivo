@@ -96,9 +96,10 @@ function alphabeta(
       mejorValor = Math.max(mejorValor, val);
       alfa = Math.max(alfa, mejorValor);
 
-      if (usarPoda && beta <= alfa)
+      if (usarPoda && beta <= alfa) {
         podasRealizadas++;
         break; // Poda Beta: el rival nunca permitiría llegar aquí
+      }
     }
     return mejorValor;
   } else {
@@ -110,9 +111,10 @@ function alphabeta(
 
       mejorValor = Math.min(mejorValor, val);
       beta = Math.min(beta, mejorValor);
-      if (usarPoda && beta <= alfa)
+      if (usarPoda && beta <= alfa) {
         podasRealizadas++;
         break; // Poda Alfa: la IA ya tiene una opción mejor
+      }
     }
     return mejorValor;
   }
