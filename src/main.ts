@@ -5,7 +5,7 @@ import '@lichess-org/chessground/assets/chessground.base.css';
 import '@lichess-org/chessground/assets/chessground.brown.css';
 import '@lichess-org/chessground/assets/chessground.cburnett.css';
 import './estilo.css';
-import { elegirMejorJugada } from './ia';
+import { elegirMejorJugada, type EstadisticasIA } from './ia';
 
 import { makeBoardFen } from 'chessops/fen';
 import type { Color, NormalMove, Role } from 'chessops/types';
@@ -31,8 +31,12 @@ const MOTIVOS = {
   material: 'tablas: solo quedan los reyes',
 } as const;
 
+const LIMITE_IA_MS = 6_000;
+const ANCHO_IA = 6;
+
 let pila: Estado[] = [nuevaPartida()];
 let orientacion: Color = 'white';
+let generacion = 0;
 const actual = () => pila[pila.length - 1];
 
 const cg: Api = Chessground($('tablero'), {
@@ -61,11 +65,38 @@ function aplicar(move: NormalMove) {
 
   // Si ahora le toca a las negras (la IA), que juegue automáticamente
   if (!sig.resultado && sig.pos.turn === 'black') {
+    const gen = generacion;
+    const esperado = actual();
     setTimeout(() => {
-      const { jugada } = elegirMejorJugada(actual(), 1, true);
+      // Si el usuario deshizo, cargó otra posición o movió mientras tanto, no jugar.
+      if (gen !== generacion || actual() !== esperado || actual().resultado) return;
+      const { jugada, stats } = elegirMejorJugada(actual(), 2, true, {
+        limiteMs: LIMITE_IA_MS,
+        ancho: ANCHO_IA,
+      });
+      mostrarStatsIA(stats);
       if (jugada) aplicar(jugada);
-    }, 1000);
+    }, 600);
   }
+}
+
+function mostrarStatsIA(s: EstadisticasIA) {
+  const el = $('ia-stats');
+  const partes = [
+    `IA: profundidad ${s.profundidadAlcanzada}`,
+    `${s.nodosVisitados.toLocaleString('es')} nodos`,
+    `${s.tiempoMs.toFixed(0)} ms`,
+    `${s.posicionesUnicas.toLocaleString('es')} posiciones únicas`,
+  ];
+  if (s.abortada) partes.push('límite de tiempo alcanzado');
+  el.textContent = partes.join(' · ');
+  el.hidden = false;
+}
+
+function ocultarStatsIA() {
+  const el = $('ia-stats');
+  el.textContent = '';
+  el.hidden = true;
 }
 
 function dibujar() {
@@ -164,12 +195,16 @@ function elegirPromocion(color: Color, dest: Key, listo: (role?: Role) => void) 
 }
 
 $('nueva').onclick = () => {
+  generacion++;
   pila = [nuevaPartida()];
   orientacion = 'white';
+  ocultarStatsIA();
   dibujar();
 };
 $('deshacer').onclick = () => {
+  generacion++;
   if (pila.length > 1) pila.pop();
+  ocultarStatsIA();
   dibujar();
 };
 $('girar').onclick = () => {
@@ -180,6 +215,8 @@ $('cargar-fen').onclick = () => {
   const error = $('error-fen');
   try {
     pila = [desdeFen($<HTMLInputElement>('fen').value)];
+    generacion++;
+    ocultarStatsIA();
     error.hidden = true;
     dibujar();
   } catch (err) {

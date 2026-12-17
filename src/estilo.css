@@ -100,6 +100,16 @@ h1 span {
   color: var(--fin);
 }
 
+.ia-stats {
+  font-family: ui-monospace, Consolas, monospace;
+  font-size: 0.78rem;
+  color: var(--suave);
+}
+
+.ia-stats[hidden] {
+  display: none;
+}
+
 .fichas {
   display: flex;
   flex-wrap: wrap;

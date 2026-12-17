@@ -156,8 +156,13 @@ export function esLegal(e: Estado, move: NormalMove): boolean {
 
 export class JugadaIlegal extends Error {}
 
-/** Juega `move` y devuelve el estado siguiente. No modifica `e`. */
-export function jugar(e: Estado, move: NormalMove): Estado {
+/**
+ * Juega `move` y devuelve el estado siguiente. No modifica `e`.
+ *
+ * `registrar = false` omite la notación SAN y el historial: es el modo que usa
+ * la IA para buscar, donde solo importan la posición y las reglas.
+ */
+export function jugar(e: Estado, move: NormalMove, registrar = true): Estado {
   if (e.resultado) throw new JugadaIlegal('La partida ya terminó');
   if (!esLegal(e, move)) throw new JugadaIlegal(`Jugada ilegal: ${makeSquare(move.from)}${makeSquare(move.to)}`);
 
@@ -170,7 +175,7 @@ export function jugar(e: Estado, move: NormalMove): Estado {
   const pieza = pos.board.get(move.from)!;
   const capturada = pos.board.get(move.to);
   const captura = !!alPaso || (!!capturada && capturada.color === rival);
-  const sanBase = makeSan(pos, move).replace(/[+#]$/, '');
+  const sanBase = registrar ? makeSan(pos, move).replace(/[+#]$/, '') : '';
   pos.play(move);
   pos.epSquare = undefined;
 
@@ -183,16 +188,22 @@ export function jugar(e: Estado, move: NormalMove): Estado {
   let dobles = e.hechas === 0 ? [] : e.dobles.filter(s => s !== move.from);
   if (pieza.role === 'pawn' && Math.abs(move.to - move.from) === 16) dobles = [...dobles, move.to];
 
-  const previa = e.historial[e.historial.length - 1];
-  const continua = e.hechas > 0 && previa?.numero === e.serie;
-  const historial = continua ? e.historial.slice(0, -1) : [...e.historial];
-  const actual: SerieJugada = {
-    numero: e.serie,
-    color: yo,
-    sans: [...(continua ? previa.sans : []), sanBase],
-    cortadaPorJaque: daJaque && hechas < e.serie,
-  };
-  historial.push(actual);
+  let historial: readonly SerieJugada[] = e.historial;
+  let actual: SerieJugada | undefined;
+  if (registrar) {
+    const previa = e.historial[e.historial.length - 1];
+    const continua = e.hechas > 0 && previa?.numero === e.serie;
+    const sansPrevias = continua ? (previa?.sans ?? []) : [];
+    const nuevoHistorial = continua ? e.historial.slice(0, -1) : [...e.historial];
+    actual = {
+      numero: e.serie,
+      color: yo,
+      sans: [...sansPrevias, sanBase],
+      cortadaPorJaque: daJaque && hechas < e.serie,
+    };
+    nuevoHistorial.push(actual);
+    historial = nuevoHistorial;
+  }
 
   let sig: Estado;
   if (finSerie) {
@@ -213,7 +224,9 @@ export function jugar(e: Estado, move: NormalMove): Estado {
 
   const resultado = evaluarFin(sig, finSerie);
   if (resultado) sig = { ...sig, resultado };
-  actual.sans[actual.sans.length - 1] = sanBase + (resultado?.motivo === 'mate' ? '#' : daJaque ? '+' : '');
+  if (registrar && actual) {
+    actual.sans[actual.sans.length - 1] = sanBase + (resultado?.motivo === 'mate' ? '#' : daJaque ? '+' : '');
+  }
   return sig;
 }
 

@@ -1,0 +1,88 @@
+import { describe, expect, it } from 'vitest';
+import { parseSan } from 'chessops/san';
+import type { NormalMove } from 'chessops/types';
+import { makeSquare } from 'chessops/util';
+import { elegirMejorJugada } from './ia';
+import { aFen, desdeFen, jugar, nuevaPartida } from './progresivo';
+
+/**
+ * Blancas (IA) con un caballo en c3 y un rey en g1; negras con rey en g8 y
+ * peones en c6 y d5. Nxd5 gana un peón pero cxd5 recupera el caballo.
+ * Blancas mueven 1 jugada (serie 1); negras responderán 2.
+ */
+const POSICION_CABALLO = '6k1/8/2p5/3p4/8/2N5/8/6K1 w - - 1 1 +0';
+
+/**
+ * Negras (IA) con serie 2: Nxg2 despeja la columna f y permite Qf1# en la
+ * segunda jugada. En esa segunda jugada también hay una captura (Nxe3), que
+ * el ordenamiento debe dejar pasar para encontrar el mate.
+ */
+const POSICION_MATE_EN_DOS = 'k3rq2/4p3/8/8/5n2/4P3/6PP/7K b - - 1 2 +0';
+
+function uci(move?: NormalMove): string | undefined {
+  return move ? `${makeSquare(move.from)}${makeSquare(move.to)}${move.promotion ?? ''}` : undefined;
+}
+
+describe('IA: poda, profundidad y tiempo', () => {
+  it('con y sin poda eligen la misma jugada', () => {
+    const e = desdeFen(POSICION_CABALLO);
+    const conPoda = elegirMejorJugada(e, 2, true, { limiteMs: 10_000, ancho: 6 });
+    const sinPoda = elegirMejorJugada(e, 2, false, { limiteMs: 10_000, ancho: 6 });
+
+    expect(conPoda.jugada).toBeDefined();
+    expect(sinPoda.jugada).toBeDefined();
+    expect(uci(conPoda.jugada)).toBe(uci(sinPoda.jugada));
+    expect(conPoda.stats.profundidadAlcanzada).toBe(2);
+    expect(sinPoda.stats.profundidadAlcanzada).toBe(2);
+  }, 30_000);
+
+  it('a profundidad 2 evita la captura que el rival recaptura', () => {
+    const e = desdeFen(POSICION_CABALLO);
+
+    // A profundidad 1 solo ve el peón ganado.
+    const codiciosa = elegirMejorJugada(e, 1, true, { limiteMs: 5_000, ancho: 8 });
+    expect(uci(codiciosa.jugada)).toBe('c3d5');
+
+    // A profundidad 2 ve cxd5 y elige otra jugada (mover el caballo a salvo).
+    const prudente = elegirMejorJugada(e, 2, true, { limiteMs: 10_000, ancho: 8 });
+    expect(uci(prudente.jugada)).not.toBe('c3d5');
+    expect(prudente.stats.profundidadAlcanzada).toBe(2);
+    expect(prudente.stats.nodosVisitados).toBeGreaterThan(0);
+    expect(prudente.stats.posicionesUnicas).toBeGreaterThan(0);
+  }, 30_000);
+
+  it('encuentra un mate en dos jugadas dentro de su serie', () => {
+    const e = desdeFen(POSICION_MATE_EN_DOS);
+    const { jugada, stats } = elegirMejorJugada(e, 2, true, { limiteMs: 5_000, ancho: 6 });
+
+    expect(uci(jugada)).toBe('f4g2');
+    expect(stats.puntajeElegido).toBe(100_000);
+    expect(stats.profundidadAlcanzada).toBe(2);
+  }, 15_000);
+
+  it('respeta el límite de tiempo y devuelve una jugada legal', () => {
+    const e = nuevaPartida();
+    const inicio = performance.now();
+    const { jugada, stats } = elegirMejorJugada(e, 2, true, { limiteMs: 50, ancho: 6 });
+    const transcurrido = performance.now() - inicio;
+
+    expect(jugada).toBeDefined();
+    expect(transcurrido).toBeLessThan(2_000);
+    expect(stats.tiempoMs).toBeLessThan(2_000);
+    expect(() => jugar(e, jugada!)).not.toThrow();
+  }, 10_000);
+
+  it('jugar sin registro conserva la posición y las reglas', () => {
+    let normal = nuevaPartida();
+    let rapido = nuevaPartida();
+    for (const txt of ['e4', 'e5', 'Nc6', 'Nf3', 'Bc4', 'd3']) {
+      const a = parseSan(normal.pos, txt);
+      const b = parseSan(rapido.pos, txt);
+      if (!a || !b || !('from' in a) || !('from' in b)) throw new Error(`No se entiende ${txt}`);
+      normal = jugar(normal, a as NormalMove);
+      rapido = jugar(rapido, b as NormalMove, false);
+      expect(aFen(rapido)).toBe(aFen(normal));
+      expect(rapido.resultado).toEqual(normal.resultado);
+    }
+  });
+});
