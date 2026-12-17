@@ -1,77 +1,35 @@
 import { attacks, kingAttacks } from 'chessops/attacks';
-import type { Color, NormalMove, Role, Square } from 'chessops/types';
+import type { Color, NormalMove, Role } from 'chessops/types';
+import {
+  combinarPesos,
+  filaRelativa,
+  PESOS_POR_DEFECTO,
+  unidadesEscudoRey,
+  type PesosEvaluacion,
+  type PesosEvaluacionParcial,
+} from './pesos';
 import { aFen, destinos, type Estado, esPromocion, jugar } from './progresivo';
 
-const VALOR_PIEZA: Record<Role, number> = {
-  pawn: 100,
-  knight: 320,
-  bishop: 330,
-  rook: 500,
-  queen: 900,
-  king: 20000,
-};
-
-/** Bono por avance de peón según su fila relativa (0 = fila inicial, 6 = penúltima). */
-const BONO_AVANCE_PEON = [0, 4, 12, 26, 48, 82, 140];
-/** Pequeño bono por mantener la pareja de alfiles. */
-const BONO_PAREJA_ALFILES = 20;
-/** Penalización por pieza menor aún en la fila inicial. */
-const PENALIZACION_DESARROLLO = 8;
-/** Bono por peón central adelantado (archivo d/e). */
-const BONO_PEON_CENTRAL = 8;
-/** Bono por escudo de peones junto al rey. */
-const BONO_ESCUDO_REY = 10;
-/** Penalización por rey adelantado fuera de su fila inicial. */
-const PENALIZACION_REY_EXPUESTO = 12;
-/**
- * Bono por dejar al rival en jaque al inicio de su serie. Antes valía 150,
- * pero en progresivo dar jaque corta la propia serie: conviene que sea menor
- * que una captura de peón para no premiar jaques prematuros.
- */
-const BONO_JAQUE = 40;
-
-function filaRelativa(color: Color, sq: Square): number {
-  const fila = sq >> 3;
-  return color === 'white' ? fila : 7 - fila;
-}
-
-function bonoAvancePeon(color: Color, sq: Square): number {
-  return BONO_AVANCE_PEON[filaRelativa(color, sq)] ?? 0;
-}
-
-/** Evalúa el escudo de peones y la exposición del rey de `color`. */
-function seguridadRey(e: Estado, color: Color): number {
-  const rey = e.pos.board.kingOf(color);
-  if (rey === undefined) return 0;
-
-  const fila = rey >> 3;
-  const archivo = rey & 7;
-  let puntaje = -PENALIZACION_REY_EXPUESTO * filaRelativa(color, rey);
-
-  for (const avance of [1, 2]) {
-    const filaEscudo = fila + (color === 'white' ? avance : -avance);
-    if (filaEscudo < 0 || filaEscudo > 7) continue;
-    for (let df = -1; df <= 1; df++) {
-      const archivoEscudo = archivo + df;
-      if (archivoEscudo < 0 || archivoEscudo > 7) continue;
-      const pieza = e.pos.board.get(filaEscudo * 8 + archivoEscudo);
-      if (pieza?.color === color && pieza.role === 'pawn') {
-        puntaje += avance === 1 ? BONO_ESCUDO_REY : BONO_ESCUDO_REY / 2;
-      }
-    }
-  }
-
-  return puntaje;
-}
+export {
+  caracteristicasEvaluacion,
+  combinarPesos,
+  DIMENSIONES_EVALUACION,
+  NUM_DIMENSIONES_EVALUACION,
+  PESOS_POR_DEFECTO,
+  pesosAJSON,
+  pesosAVector,
+  pesosDesdeJSON,
+  ROLES_MATERIAL,
+  vectorAPesos,
+  type PesosEvaluacion,
+  type PesosEvaluacionParcial,
+} from './pesos';
 
 /**
- * 1. Función Heurística: evalúa qué tan bueno es el tablero para `colorIA`.
- *
- * Además del material incluye términos adaptados al progresivo escocés:
- * peligro de promoción (peones avanzados), seguridad del rey, desarrollo,
- * control del centro con peones, pareja de alfiles y un bono moderado por jaque.
+ * Evalúa con unos pesos ya normalizados. Uso interno de la búsqueda para no
+ * volver a combinar los pesos en cada nodo.
  */
-export function evaluar(e: Estado, colorIA: Color = e.pos.turn): number {
+export function evaluarConPesos(e: Estado, colorIA: Color, pesos: PesosEvaluacion): number {
   if (e.resultado) {
     if (!e.resultado.ganador) return 0; // Tablas
     return e.resultado.ganador === colorIA ? 100_000 : -100_000;
@@ -86,19 +44,19 @@ export function evaluar(e: Estado, colorIA: Color = e.pos.turn): number {
     if (pieza.role === 'king') continue;
 
     const signo = pieza.color === 'white' ? 1 : -1;
-    let valor = VALOR_PIEZA[pieza.role];
+    let valor = pesos.valorPieza[pieza.role];
 
     if (pieza.role === 'pawn') {
-      valor += bonoAvancePeon(pieza.color, sq);
+      valor += pesos.bonoAvancePeon[filaRelativa(pieza.color, sq)] ?? 0;
       const archivo = sq & 7;
       if ((archivo === 3 || archivo === 4) && filaRelativa(pieza.color, sq) >= 2) {
-        valor += BONO_PEON_CENTRAL;
+        valor += pesos.bonoPeonCentral;
       }
     } else if (pieza.role === 'bishop') {
       alfiles[pieza.color]++;
-      if (filaRelativa(pieza.color, sq) === 0) valor -= PENALIZACION_DESARROLLO;
+      if (filaRelativa(pieza.color, sq) === 0) valor -= pesos.penalizacionDesarrollo;
     } else if (pieza.role === 'knight') {
-      if (filaRelativa(pieza.color, sq) === 0) valor -= PENALIZACION_DESARROLLO;
+      if (filaRelativa(pieza.color, sq) === 0) valor -= pesos.penalizacionDesarrollo;
     }
 
     if (signo > 0) blancas += valor;
@@ -106,13 +64,18 @@ export function evaluar(e: Estado, colorIA: Color = e.pos.turn): number {
   }
 
   for (const color of ['white', 'black'] as const) {
-    const seguridad = seguridadRey(e, color);
+    const rey = e.pos.board.kingOf(color);
+    const seguridad =
+      rey === undefined
+        ? 0
+        : pesos.bonoEscudoRey * unidadesEscudoRey(e, color) -
+          pesos.penalizacionReyExpuesto * filaRelativa(color, rey);
     if (color === 'white') blancas += seguridad;
     else negras += seguridad;
 
     if (alfiles[color] >= 2) {
-      if (color === 'white') blancas += BONO_PAREJA_ALFILES;
-      else negras += BONO_PAREJA_ALFILES;
+      if (color === 'white') blancas += pesos.bonoParejaAlfiles;
+      else negras += pesos.bonoParejaAlfiles;
     }
   }
 
@@ -120,10 +83,27 @@ export function evaluar(e: Estado, colorIA: Color = e.pos.turn): number {
 
   // Bonificación si el rival quedó en jaque al iniciar su serie.
   if (e.hechas === 0 && e.pos.isCheck()) {
-    puntaje += e.pos.turn === colorIA ? -BONO_JAQUE : BONO_JAQUE;
+    puntaje += e.pos.turn === colorIA ? -pesos.bonoJaque : pesos.bonoJaque;
   }
 
   return puntaje;
+}
+
+/**
+ * 1. Función Heurística: evalúa qué tan bueno es el tablero para `colorIA`.
+ *
+ * Además del material incluye términos adaptados al progresivo escocés:
+ * peligro de promoción (peones avanzados), seguridad del rey, desarrollo,
+ * control del centro con peones, pareja de alfiles y un bono moderado por jaque.
+ * Los pesos son configurables mediante `pesos`; sin ellos se usan los valores
+ * por defecto (el comportamiento histórico de la IA).
+ */
+export function evaluar(
+  e: Estado,
+  colorIA: Color = e.pos.turn,
+  pesos?: PesosEvaluacionParcial,
+): number {
+  return evaluarConPesos(e, colorIA, pesos ? combinarPesos(pesos) : PESOS_POR_DEFECTO);
 }
 
 export interface EstadisticasIA {
@@ -156,6 +136,10 @@ export interface OpcionesIA {
   prevenirMate?: boolean;
   /** Antes de minimax, busca un mate propio con A* (fase 1). */
   buscarMates?: boolean;
+  /** Pesos de evaluación personalizados (parciales); se combinan con los defaults. */
+  pesos?: PesosEvaluacionParcial;
+  /** Omite los console.log de depuración (útil al generar datasets). */
+  silenciarLogs?: boolean;
 }
 
 type FlagTT = 'exacta' | 'alfa' | 'beta';
@@ -169,6 +153,7 @@ interface EntradaTT {
 
 interface Contexto {
   colorIA: Color;
+  pesos: PesosEvaluacion;
   usarPoda: boolean;
   ancho: number;
   deadline: number;
@@ -190,17 +175,17 @@ interface Contexto {
 class BusquedaAbortada extends Error {}
 
 /** Valor aproximado de una captura para ordenar jugadas (MVV-LVA). */
-function valorCaptura(e: Estado, move: NormalMove): number {
+function valorCaptura(e: Estado, move: NormalMove, pesos: PesosEvaluacion): number {
   const pieza = e.pos.board.get(move.from);
   const victima = e.pos.board.get(move.to);
 
   if (victima && victima.color !== pieza?.color) {
-    return VALOR_PIEZA[victima.role] - (pieza ? VALOR_PIEZA[pieza.role] / 10 : 0);
+    return pesos.valorPieza[victima.role] - (pieza ? pesos.valorPieza[pieza.role] / 10 : 0);
   }
 
   // Un peón que se mueve en diagonal a una casilla vacía solo puede ser al paso.
   if (pieza?.role === 'pawn' && (move.from & 7) !== (move.to & 7)) {
-    return VALOR_PIEZA.pawn;
+    return pesos.valorPieza.pawn;
   }
 
   return 0;
@@ -217,11 +202,16 @@ const PRIORIDAD_MATE = 1_000_000;
 const PRIORIDAD_JAQUE = 200;
 
 /** Prioriza mates, capturas/promociones valiosas y jaques. */
-function prioridadJugada(e: Estado, move: NormalMove, sig: Estado): number {
+function prioridadJugada(
+  e: Estado,
+  move: NormalMove,
+  sig: Estado,
+  pesos: PesosEvaluacion,
+): number {
   if (sig.resultado?.motivo === 'mate') return PRIORIDAD_MATE;
 
-  const captura = valorCaptura(e, move);
-  const promocion = move.promotion ? VALOR_PIEZA[move.promotion] : 0;
+  const captura = valorCaptura(e, move, pesos);
+  const promocion = move.promotion ? pesos.valorPieza[move.promotion] : 0;
   // Tras `jugar`, `sig.pos.isCheck()` es true exactamente cuando la jugada da jaque.
   const jaque = sig.pos.isCheck() ? PRIORIDAD_JAQUE : 0;
   return captura + promocion + jaque;
@@ -231,7 +221,7 @@ function mismaJugada(a: NormalMove, b: NormalMove): boolean {
   return a.from === b.from && a.to === b.to && a.promotion === b.promotion;
 }
 
-function generarMovimientosLegales(e: Estado): NormalMove[] {
+export function generarMovimientosLegales(e: Estado): NormalMove[] {
   const movimientos: NormalMove[] = [];
   const rolesPromo: Role[] = ['queen', 'knight', 'rook', 'bishop'];
 
@@ -249,11 +239,11 @@ function generarMovimientosLegales(e: Estado): NormalMove[] {
 }
 
 /** 2. Generador y Ordenador de jugadas (clave para que Alfa-Beta pode rápido) */
-function obtenerJugadasOrdenadas(e: Estado): JugadaCandidata[] {
+function obtenerJugadasOrdenadas(e: Estado, pesos: PesosEvaluacion): JugadaCandidata[] {
   const movimientos = generarMovimientosLegales(e);
   const candidatas = movimientos.map(move => {
     const sig = jugar(e, move, false);
-    return { move, sig, prioridad: prioridadJugada(e, move, sig) };
+    return { move, sig, prioridad: prioridadJugada(e, move, sig, pesos) };
   });
 
   // El desempate fijo hace que dos búsquedas sobre la misma posición exploren
@@ -491,7 +481,7 @@ function alphabeta(
   }
 
   if (e.resultado || seriesRestantes <= 0) {
-    return evaluar(e, ctx.colorIA);
+    return evaluarConPesos(e, ctx.colorIA, ctx.pesos);
   }
 
   const clave = `${aFen(e)}|${seriesRestantes}`;
@@ -503,7 +493,7 @@ function alphabeta(
   }
 
   const esMax = e.pos.turn === ctx.colorIA;
-  const jugadas = obtenerJugadasOrdenadas(e);
+  const jugadas = obtenerJugadasOrdenadas(e, ctx.pesos);
   if (entrada?.mejor) ponerPrimero(jugadas, entrada.mejor);
 
   const limite = limiteJugadas(e, jugadas.length, ctx.ancho);
@@ -599,7 +589,7 @@ function buscarRaiz(
   preferida?: NormalMove,
   candidatas?: JugadaCandidata[],
 ): ResultadoRaiz {
-  const jugadas = candidatas ? [...candidatas] : obtenerJugadasOrdenadas(e);
+  const jugadas = candidatas ? [...candidatas] : obtenerJugadasOrdenadas(e, ctx.pesos);
   if (preferida) ponerPrimero(jugadas, preferida);
 
   // En la raíz conviene mirar un poco más ancho: es la decisión que más importa.
@@ -643,7 +633,7 @@ function buscarRaiz(
   if (!mejorJugada && jugadas.length > 0) {
     const primera = jugadas[0];
     mejorJugada = primera.move;
-    mejorValor = evaluar(primera.sig, ctx.colorIA);
+    mejorValor = evaluarConPesos(primera.sig, ctx.colorIA, ctx.pesos);
   }
 
   return { jugada: mejorJugada, valor: mejorValor, abortada };
@@ -661,7 +651,7 @@ function evitarMateRival(e: Estado, elegida: NormalMove, ctx: Contexto): NormalM
   if (!hayAmenazaMate(sig, ctx)) return elegida;
 
   const seguras: JugadaCandidata[] = [];
-  for (const candidata of obtenerJugadasOrdenadas(e)) {
+  for (const candidata of obtenerJugadasOrdenadas(e, ctx.pesos)) {
     if (mismaJugada(candidata.move, elegida)) continue;
     if (!hayAmenazaMate(candidata.sig, ctx)) seguras.push(candidata);
   }
@@ -693,6 +683,7 @@ export function elegirMejorJugada(
   const profundidadMaxima = Math.max(1, Math.floor(seriesProfundidad));
   const prevenirMate = opciones.prevenirMate ?? true;
   const buscarMates = opciones.buscarMates ?? true;
+  const silenciarLogs = opciones.silenciarLogs ?? false;
   const totalMs = Math.max(0, limiteMs);
   const reservaMateMs = prevenirMate ? Math.max(5, Math.floor(totalMs * 0.25)) : 0;
   const reservaMatePropioMs =
@@ -700,9 +691,11 @@ export function elegirMejorJugada(
       ? Math.min(1_000, totalMs, Math.max(1, Math.floor(totalMs * 0.15)))
       : 0;
   const deadlineTotal = inicio + totalMs;
+  const pesos = combinarPesos(opciones.pesos ?? {});
 
   const ctx: Contexto = {
     colorIA: e.pos.turn,
+    pesos,
     usarPoda,
     ancho,
     deadline: deadlineTotal - reservaMateMs,
@@ -759,10 +752,12 @@ export function elegirMejorJugada(
         jugadasHastaMate: resMate.camino.length,
         nodosAStar,
       };
-      console.log(
-        `[IA Mate A* | Serie ${e.serie} (${e.hechas + 1}/${e.serie}) | ${resMate.camino.length} jugada(s)]`,
-        stats,
-      );
+      if (!silenciarLogs) {
+        console.log(
+          `[IA Mate A* | Serie ${e.serie} (${e.hechas + 1}/${e.serie}) | ${resMate.camino.length} jugada(s)]`,
+          stats,
+        );
+      }
       return { jugada: resMate.camino[0], stats };
     }
   }
@@ -798,7 +793,7 @@ export function elegirMejorJugada(
     const prevenida = evitarMateRival(e, mejorJugada, ctx);
     if (!mismaJugada(prevenida, mejorJugada)) {
       mejorJugada = prevenida;
-      mejorValor = evaluar(jugar(e, prevenida, false), ctx.colorIA);
+      mejorValor = evaluarConPesos(jugar(e, prevenida, false), ctx.colorIA, ctx.pesos);
     }
   }
 
@@ -817,10 +812,12 @@ export function elegirMejorJugada(
     nodosAStar,
   };
 
-  console.log(
-    `[IA ${usarPoda ? 'Alfa-Beta' : 'Sin Poda'} | Serie ${e.serie} (${e.hechas + 1}/${e.serie}) | Prof. ${profundidadAlcanzada}]`,
-    stats,
-  );
+  if (!silenciarLogs) {
+    console.log(
+      `[IA ${usarPoda ? 'Alfa-Beta' : 'Sin Poda'} | Serie ${e.serie} (${e.hechas + 1}/${e.serie}) | Prof. ${profundidadAlcanzada}]`,
+      stats,
+    );
+  }
 
   return { jugada: mejorJugada, stats };
 }

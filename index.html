@@ -23,6 +23,18 @@
           <button id="girar">Girar tablero</button>
         </div>
         <label class="opcion"><input type="checkbox" id="auto-girar" /> Girar el tablero al cambiar de serie</label>
+        <details class="pesos">
+          <summary>Pesos de evaluación (IA)</summary>
+          <p class="ayuda">
+            Carga un JSON de pesos (por ejemplo el que genera <code>npm run entrenar-imitacion</code>).
+            Sin archivo se usan los pesos por defecto.
+          </p>
+          <input id="pesos-archivo" type="file" accept="application/json,.json" />
+          <div class="botones">
+            <button id="pesos-defecto" type="button">Usar pesos por defecto</button>
+          </div>
+          <p id="pesos-estado" class="ayuda">Pesos por defecto</p>
+        </details>
         <details class="fen">
           <summary>Posición (FEN progresivo)</summary>
           <input id="fen" spellcheck="false" />
